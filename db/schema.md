@@ -31,6 +31,8 @@ erDiagram
     employee ||--o{ booking : "employee_id（上課治療師）"
     booking ||--o{ booking_log : "booking_id"
     employee |o--o{ booking_log : "operator"
+    employee ||--o{ booking_log : "employee_id（快照）"
+    client_purchased |o--o{ booking_log : "purchased_id（快照）"
 
     clinic {
         int clinic_id PK
@@ -104,7 +106,12 @@ erDiagram
         nvarchar actor_type "employee / client / system"
         int operator FK "僅 employee 有值"
         datetime2 acted_at
-        nvarchar note
+        bigint purchased_id FK "快照，pending 時為 NULL"
+        int employee_id FK "快照：上課治療師"
+        datetime2 started_at "快照"
+        datetime2 ended_at "快照"
+        nvarchar reason "使用者輸入的原因"
+        nvarchar note "系統產生的說明"
     }
 ```
 
@@ -143,13 +150,16 @@ stateDiagram-v2
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
   - 同一治療師的時段不可重疊：開設時段（`usp_create_booking`）、修改時段（`usp_reschedule_booking`）時檢查。
   - 同一客戶的預約不可重疊（跨購買紀錄、跨治療師）：客戶預約（`usp_booking_client`）、修改已預約時段（`usp_reschedule_booking`）時檢查。
-- **修改預約**：分成兩支 SP，`booking_log.action` 都是 `update`，舊值記在 `note`。
+- **修改預約**：分成兩支 SP，`booking_log.action` 都是 `update`。新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（`vw_booking_log_detail` 的 `prev_*` 欄位）。
   - `usp_reschedule_booking`：改時間與治療師，pending、booked 都可以，限原時段尚未開始。
   - `usp_change_booking_purchase`：更換已預約時段的購買紀錄（療程），只限 booked，新購買紀錄須屬於同一位客戶、未退費、還有堂數。
   - 不能換客戶：要換人就先取消再重新預約。
 - **取消**：時段開始後不能取消。不刪除 booking，一律改為 `canceled`。治療師撤掉沒人預約的空時段也是 cancel（`canceled_by = employee`，`purchased_id` 維持 NULL）。`canceled_by` 記誰要取消，`booking_log.actor_type` / `operator` 記誰在系統上操作。
 - **鎖的順序**：同時鎖多張表時，一律 `booking` → `client_purchased` → `client`。
 - **操作紀錄**：所有寫入 `booking` 的動作都透過 stored procedure，並在同一個 transaction 內寫一筆 `booking_log`。誰在何時做了什麼一律查 `booking_log`（`booking` 本身不記操作者）。
+  - 每筆 log 都記下操作完成後這筆預約的快照：`purchased_id`、`employee_id`、`started_at`、`ended_at`。`booking` 只保留目前的值，歷程要看當時的療程、治療師、時段，一律用快照，不要 join `booking`。
+  - `reason` 是使用者輸入的原因（`usp_change_status`、`usp_reschedule_booking`、`usp_change_booking_purchase` 的選填參數 `@reason`，空白會存成 NULL）；`note` 是系統產生的說明（例如客戶取消後新時段的編號）。
+  - V006 之前的紀錄，快照是套用 V006 當下以 booking 的值回填的近似值。
 - **以日期欄位表示狀態**：停業、離職、停售、退費都用可為 NULL 的日期欄位（`closed_on`、`resigned_on`、`retired_on`、`refund_at`），不另設旗標欄位，也不刪除資料。
 
 ## 索引
@@ -169,18 +179,21 @@ stateDiagram-v2
 | `ix_booking_employee_id_started_at` | `booking(employee_id, started_at)` | FK、查某治療師的時段、檢查重疊 |
 | `ix_booking_log_booking_id_acted_at` | `booking_log(booking_id, acted_at)` | 查單一預約的操作歷程 |
 | `ix_booking_log_operator` | `booking_log(operator)` | FK、查某員工的操作 |
+| `ix_booking_log_purchased_id` | `booking_log(purchased_id)` | FK、查某筆購買紀錄的異動歷程 |
+| `ix_booking_log_employee_id` | `booking_log(employee_id)` | FK、查某位治療師的時段異動 |
 
 ## Stored procedure、view 與 function
 
 查詢分工：
 - **view**：參數只用來篩選結果的查詢（日曆、預約列表、客戶購課清單）。後端 `SELECT` view，由 Python 以參數化查詢組 WHERE、排序與分頁。
 - **inline table-valued function**：SP 與報表要共用的商業規則，或參數會影響計算過程的查詢（例如業績的日期區間）。不用 scalar / multi-statement function。
-- `vw_booking_detail` 是「一筆預約一列」，不要 join `booking_log`，操作歷程另外查。
+- `vw_booking_detail` 是「一筆預約一列」，不要 join `booking_log`，操作歷程查 `vw_booking_log_detail`。
 
 | 物件 | 用途 | 狀態 |
 |---|---|---|
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
 | `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
+| `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、時段取自快照，`prev_*` 為操作前的值。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢 | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
 | `usp_booking_client` | 客戶預約時段（book），含堂數與客戶時段重疊檢查 | 已完成 |
 | `usp_reschedule_booking` | 修改時段的時間與治療師（update），含治療師與客戶時段重疊檢查 | 已完成 |
@@ -212,3 +225,4 @@ stateDiagram-v2
 | V003 | `booking` 新增 `booked_at`、`completed_at`、`canceled_by` 與對應 constraint |
 | V004 | 新增 `booking_log`，回填既有 booking 的操作紀錄 |
 | V005 | 移除 `booking.operator`（改由 `booking_log` 記錄），之後須重建 `vw_booking_detail` |
+| V006 | `booking_log` 新增快照欄位（`purchased_id`、`employee_id`、`started_at`、`ended_at`）與 `reason`，回填既有紀錄；之後須重建五支寫入 booking 的 SP 與 `vw_booking_log_detail` |

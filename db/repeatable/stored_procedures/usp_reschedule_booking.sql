@@ -9,7 +9,8 @@ CREATE OR ALTER PROCEDURE dbo.usp_reschedule_booking
 	@booking_id BIGINT,
 	@employee_id INT,
 	@started_at DATETIME2(0),
-	@ended_at DATETIME2(0)
+	@ended_at DATETIME2(0),
+	@reason NVARCHAR(200) = NULL  -- 選填：修改原因，記在 booking_log.reason
 
 AS
 	BEGIN
@@ -24,8 +25,7 @@ AS
 		@old_ended_at DATETIME2(0),
 		@purchased_id BIGINT,
 		@client_id INT,
-		@client_lock INT,
-		@note NVARCHAR(200);
+		@client_lock INT;
 
 	--- 操作者檢查（不需鎖，先擋）---
 	IF NOT EXISTS (
@@ -130,29 +130,13 @@ AS
 				ended_at = @ended_at
 			WHERE booking_id = @booking_id;
 
-		--- 操作紀錄 ---
-		-- booking 只保留新值，舊值記在 note，只寫有變動的項目
-		SET @note = CONCAT(
-			CASE WHEN @old_started_at <> @started_at OR @old_ended_at <> @ended_at
-				THEN CONCAT(
-					N'時間 ',
-					CONVERT(NVARCHAR(16), @old_started_at, 120), N'~', CONVERT(NVARCHAR(16), @old_ended_at, 120),
-					N' → ',
-					CONVERT(NVARCHAR(16), @started_at, 120), N'~', CONVERT(NVARCHAR(16), @ended_at, 120))
-			END,
-			CASE WHEN (@old_started_at <> @started_at OR @old_ended_at <> @ended_at)
-			      AND @old_employee_id <> @employee_id
-				THEN N'；'
-			END,
-			CASE WHEN @old_employee_id <> @employee_id
-				THEN CONCAT(N'治療師 ', @old_employee_id, N' → ', @employee_id)
-			END
-		);
-
+		--- 操作紀錄（快照記新的治療師與時段；舊值就是同一預約前一筆 log 的快照）---
 		INSERT INTO dbo.booking_log
-			(booking_id, action, from_status, to_status, actor_type, operator, acted_at, note)
+			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
+			 purchased_id, employee_id, started_at, ended_at, reason)
 		VALUES
-			(@booking_id, N'update', @status, @status, N'employee', @operator, @now, @note);
+			(@booking_id, N'update', @status, @status, N'employee', @operator, @now,
+			 @purchased_id, @employee_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
 
 		COMMIT;
 	END TRY

@@ -18,6 +18,7 @@ AS
 	@status NVARCHAR(20),
 	@started_at DATETIME2(0),
 	@ended_at DATETIME2(0),
+	@employee_id INT,
 	@owner_id INT,
 	@client_lock INT,
 	@refund_at DATETIME2(3),
@@ -37,7 +38,7 @@ AS
 	BEGIN TRY
 		BEGIN TRAN;
 		--- 時段檢查 ---
-		SELECT @status=status,@started_at=started_at,@ended_at=ended_at
+		SELECT @status=status,@started_at=started_at,@ended_at=ended_at,@employee_id=employee_id
 		FROM dbo.booking WITH(UPDLOCK)
 		WHERE booking_id = @booking_id;
 
@@ -85,11 +86,13 @@ AS
 				booked_at=@now
 			WHERE booking_id = @booking_id;
 
-		--- 操作紀錄 ---
+		--- 操作紀錄（快照：操作完成後的購買紀錄、治療師、時段）---
 		INSERT INTO dbo.booking_log
-			(booking_id, action, from_status, to_status, actor_type, operator, acted_at)
+			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
+			 purchased_id, employee_id, started_at, ended_at)
 		VALUES
-			(@booking_id, N'book', @status, N'booked', N'employee', @operator, @now);
+			(@booking_id, N'book', @status, N'booked', N'employee', @operator, @now,
+			 @purchased_id, @employee_id, @started_at, @ended_at);
 
 		COMMIT;
 	END TRY

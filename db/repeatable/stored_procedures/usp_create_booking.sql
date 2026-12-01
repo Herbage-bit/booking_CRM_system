@@ -79,11 +79,13 @@ AS
 				SET @booking_id = SCOPE_IDENTITY();
 		END;
 
-		---操作紀錄---
+		---操作紀錄（快照：操作完成後的購買紀錄、治療師、時段）---
 		INSERT INTO dbo.booking_log
-			(booking_id, action, from_status, to_status, actor_type, operator, acted_at)
+			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
+			 purchased_id, employee_id, started_at, ended_at)
 		VALUES
-			(@booking_id, N'create', NULL, N'pending', N'employee', @operator, @now);
+			(@booking_id, N'create', NULL, N'pending', N'employee', @operator, @now,
+			 NULL, @employee_id, @started_at, @ended_at);
 
 		COMMIT;
 	END TRY

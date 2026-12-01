@@ -6,7 +6,8 @@ CREATE OR ALTER PROCEDURE dbo.usp_change_status
 	@operator INT,
 	@status NVARCHAR(20),
 	@canceled_by NVARCHAR(10) = NULL,
-	@new_booking_id BIGINT = NULL OUTPUT
+	@new_booking_id BIGINT = NULL OUTPUT,
+	@reason NVARCHAR(200) = NULL  -- 選填：取消、爽約等原因，記在 booking_log.reason
 
 
 AS
@@ -19,7 +20,10 @@ AS
 	@origin_status NVARCHAR(20),
 	@now DATETIME2(3) = SYSDATETIME(),
 	@started_at DATETIME2(0),
-	@ended_at DATETIME2(0);
+	@ended_at DATETIME2(0),
+	@purchased_id BIGINT;
+
+	SET @reason = NULLIF(TRIM(@reason), N'');
 
 
 	--- 操作者檢查（不需鎖，先擋）---
@@ -37,7 +41,8 @@ AS
 		BEGIN TRAN
 
 	--- 課表檢查 ---
-	SELECT @employee_id=employee_id, @origin_status = status,@started_at=started_at,@ended_at=ended_at
+	SELECT @employee_id=employee_id, @origin_status = status,@started_at=started_at,@ended_at=ended_at,
+		@purchased_id = purchased_id
 	FROM dbo.booking with(UPDLOCK)
 	WHERE booking_id=@booking_id AND status NOT IN (N'completed',N'canceled',N'no_show')
 
@@ -68,14 +73,18 @@ AS
 		VALUES (@employee_id,@started_at,@ended_at,N'pending',@now);
 		SET @new_booking_id = SCOPE_IDENTITY();
 
-		--- 寫進紀錄裡 ---
-		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note)
+		--- 寫進紀錄裡（快照：取消後原列保留購買紀錄；新時段沒有購買紀錄）---
+		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note,
+			purchased_id,employee_id,started_at,ended_at,reason)
 		VALUES (@booking_id,N'cancel',@origin_status,@status,N'employee',@operator,@now,
-		CONCAT(N'客戶取消；同時段已重新開放為 booking ', @new_booking_id));
+		CONCAT(N'客戶取消；同時段已重新開放為 booking ', @new_booking_id),
+			@purchased_id,@employee_id,@started_at,@ended_at,@reason);
 
-		INSERT dbo.booking_log (booking_id,action,to_status,actor_type,operator,acted_at,note)
+		INSERT dbo.booking_log (booking_id,action,to_status,actor_type,operator,acted_at,note,
+			purchased_id,employee_id,started_at,ended_at)
 		VALUES (@new_booking_id,N'create',N'pending',N'employee',@operator,@now,
-		CONCAT(N'booking ', @booking_id, N' 客戶取消後重新開放'));
+		CONCAT(N'booking ', @booking_id, N' 客戶取消後重新開放'),
+			NULL,@employee_id,@started_at,@ended_at);
 
 	END;
 	--- 取消處理(員工) ---
@@ -87,12 +96,14 @@ AS
 		canceled_by = @canceled_by
 		WHERE booking_id = @booking_id;
 
-		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note)
+		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note,
+			purchased_id,employee_id,started_at,ended_at,reason)
 		VALUES (@booking_id,N'cancel',@origin_status,@status,N'employee',@operator,@now,
 		CASE @origin_status
 			WHEN N'pending' THEN N'員工撤掉未被預約的時段'
 			ELSE N'員工取消已預約的時段，不重新開放'
-		END)
+		END,
+			@purchased_id,@employee_id,@started_at,@ended_at,@reason)
 	END;
 	--- 完成、no show ---
 	-- action 已說明發生什麼事，note 留空
@@ -103,8 +114,10 @@ AS
 			completed_at = @now
 		WHERE booking_id = @booking_id;
 
-		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at)
-		VALUES (@booking_id,N'complete',@origin_status,@status,N'employee',@operator,@now)
+		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,
+			purchased_id,employee_id,started_at,ended_at,reason)
+		VALUES (@booking_id,N'complete',@origin_status,@status,N'employee',@operator,@now,
+			@purchased_id,@employee_id,@started_at,@ended_at,@reason)
 	END;
 
 	ELSE IF @status = N'no_show' AND @origin_status = N'booked'
@@ -113,8 +126,10 @@ AS
 		SET status = @status
 		WHERE booking_id = @booking_id;
 
-		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at)
-		VALUES (@booking_id,N'no_show',@origin_status,@status,N'employee',@operator,@now)
+		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,
+			purchased_id,employee_id,started_at,ended_at,reason)
+		VALUES (@booking_id,N'no_show',@origin_status,@status,N'employee',@operator,@now,
+			@purchased_id,@employee_id,@started_at,@ended_at,@reason)
 	END;
 	ELSE 
 		THROW 50499, N'未處理的狀態組合', 1;  -- 保險：理論上不會走到

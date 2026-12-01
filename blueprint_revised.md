@@ -126,6 +126,8 @@ client_purchased |o--o{ booking: "預約時才綁定"
 employee ||--o{ booking: "上課治療師"
 booking ||--|{ booking_log: "操作紀錄"
 employee |o--o{ booking_log: "操作者"
+employee ||--o{ booking_log: "當時的上課治療師（快照）"
+client_purchased |o--o{ booking_log: "當時的購買紀錄（快照）"
 
 
 clinic{
@@ -207,7 +209,12 @@ booking_log{
     NVARCHAR(10) actor_type "employee / client / system"
     INT operator "FK 操作的員工，僅 employee 時有值"
     DATETIME2(3) acted_at "操作時間"
-    NVARCHAR(200) note "備註，例如取消原因"
+    BIGINT purchased_id "FK 快照：操作完成後的購買紀錄，pending 時為 NULL"
+    INT employee_id "FK 快照：操作完成後的上課治療師"
+    DATETIME2(0) started_at "快照：操作完成後的開始時間"
+    DATETIME2(0) ended_at "快照：操作完成後的結束時間"
+    NVARCHAR(200) reason "使用者輸入的原因，例如取消原因"
+    NVARCHAR(200) note "系統產生的說明，例如重新開放的時段編號"
 }
 
 
@@ -223,12 +230,13 @@ booking_log{
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
 - **單堂價格**：不另外存欄位，以 `price / session_count` 在 view 中計算。
 - **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。
-- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。
+- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照。
 
 4. view / function設計
    - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
    - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
+   - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、時段取自 log 的快照（不是 booking 目前的值），`prev_*` 欄位是同一預約前一筆 log 的快照，前端比較兩者即可顯示「療程 A → 療程 B」✅ 已完成
    - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
@@ -240,7 +248,7 @@ booking_log{
    1. usp_create_booking: 開設可預約時段（檢查治療師時段重疊）✅ 已完成
    2. usp_reschedule_booking: 修改時段的時間與治療師，pending、booked 都可以（檢查治療師時段重疊；已預約的時段另外檢查客戶時段重疊）✅ 已完成
    3. usp_change_booking_purchase: 更換已預約時段的療程（購買紀錄），新購買紀錄須屬於同一客戶、未退費、還有堂數；不能換客戶，換人要取消後重新預約 ✅ 已完成
-   - 修改的舊值記在 `booking_log.note`（`booking` 只保留新值）
+   - 修改後的值記在 `booking_log` 的快照欄位，舊值就是前一筆 log 的快照（`booking` 只保留新值）；修改原因用選填參數 `@reason` 記在 `booking_log.reason`
    - 預約用
    1. usp_booking_client: 新增預約到可預約時段（檢查剩餘堂數、客戶時段重疊）✅ 已完成
    2. usp_change_status: 完課/取消/爽約；取消也涵蓋撤掉沒人預約的空時段（原規劃的 usp_delete_booking 併入這裡）。客戶取消時，原時段改為 canceled，並以相同治療師與時間新開一個 pending 時段；員工取消則不重新開放。時段開始後不能取消、開始前不能記爽約 ✅ 已完成

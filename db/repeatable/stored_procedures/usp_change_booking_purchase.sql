@@ -9,7 +9,8 @@ GO
 CREATE OR ALTER PROCEDURE dbo.usp_change_booking_purchase
 	@operator INT,
 	@booking_id BIGINT,
-	@purchased_id BIGINT
+	@purchased_id BIGINT,
+	@reason NVARCHAR(200) = NULL  -- 選填：更換原因，記在 booking_log.reason
 
 AS
 	BEGIN
@@ -20,6 +21,9 @@ AS
 		@now DATETIME2(3) = SYSDATETIME(),
 		@status NVARCHAR(20),
 		@old_purchased_id BIGINT,
+		@employee_id INT,
+		@started_at DATETIME2(0),
+		@ended_at DATETIME2(0),
 		@client_id INT,
 		@owner_id INT,
 		@refund_at DATETIME2(3),
@@ -40,7 +44,8 @@ AS
 		BEGIN TRAN;
 
 		--- 預約檢查（鎖時段）---
-		SELECT @status = status, @old_purchased_id = purchased_id
+		SELECT @status = status, @old_purchased_id = purchased_id,
+			@employee_id = employee_id, @started_at = started_at, @ended_at = ended_at
 		FROM dbo.booking WITH (UPDLOCK)
 		WHERE booking_id = @booking_id;
 
@@ -73,12 +78,13 @@ AS
 			SET purchased_id = @purchased_id
 			WHERE booking_id = @booking_id;
 
-		--- 操作紀錄（舊值記在 note）---
+		--- 操作紀錄（快照記新的購買紀錄；舊值就是同一預約前一筆 log 的快照）---
 		INSERT INTO dbo.booking_log
-			(booking_id, action, from_status, to_status, actor_type, operator, acted_at, note)
+			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
+			 purchased_id, employee_id, started_at, ended_at, reason)
 		VALUES
 			(@booking_id, N'update', @status, @status, N'employee', @operator, @now,
-			 CONCAT(N'購買紀錄 ', @old_purchased_id, N' → ', @purchased_id));
+			 @purchased_id, @employee_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
 
 		COMMIT;
 	END TRY

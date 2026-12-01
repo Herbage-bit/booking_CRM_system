@@ -123,9 +123,9 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 ## 操作紀錄（booking_log）
 
-每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）已實作；之後新增的 SP 也要比照辦理。
+每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間，以及操作完成後的快照 `purchased_id`、`employee_id`、`started_at`、`ended_at`）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）已實作；之後新增的 SP 也要比照辦理。
 
-`update` 不改變狀態（`from_status` = `to_status`），而 `booking` 只保留新值，所以舊值寫在 `note`，例如 `時間 2026-12-05 14:00~2026-12-05 15:00 → 2026-12-05 15:00~2026-12-05 16:00；治療師 3 → 5`、`購買紀錄 12 → 15`。
+`update` 不改變狀態（`from_status` = `to_status`），而 `booking` 只保留新值，所以新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（`vw_booking_log_detail` 的 `prev_*` 欄位），不再寫進 `note`。使用者輸入的原因用選填參數 `@reason` 記在 `reason`；`note` 只放系統產生的說明。
 
 ## 常見的系統錯誤
 
