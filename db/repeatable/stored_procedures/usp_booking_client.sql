@@ -56,11 +56,8 @@ AS
 		IF @refund_at IS NOT NULL THROW 50106, N'此購買紀錄已退費', 1;
 		
 
-		--- 課堂剩餘檢查 ---
-		SELECT 
-		@used_count = COUNT(*)
-		FROM dbo.booking 
-		WHERE purchased_id = @purchased_id AND status IN (N'completed',N'booked'); -- no_show 不扣堂
+		--- 課堂剩餘檢查（扣堂規則見 fn_get_used_session_count）---
+		SELECT @used_count = u.used_count FROM dbo.fn_get_used_session_count(@purchased_id) AS u;
 
 		IF @used_count >= @session_count THROW 50107, N'堂數已用完', 1;
 

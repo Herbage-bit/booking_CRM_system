@@ -11,7 +11,8 @@
 ### 檔案
 
 - `db/migration/V###_<說明>.sql`：表格、欄位、constraint、索引的變更，依版號順序執行。已套用的 migration 不要改，要調整就新增下一版。
-- `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。
+- `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`、`db/repeatable/functions/fn_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。部署順序：functions → views → stored_procedures（view 會引用 function）。
+- function 一律用 inline table-valued function，不加 `WITH SCHEMABINDING`；只放 SP 與報表共用的規則。只是篩選條件的查詢用 view，由後端組 WHERE。
 
 ### 改 schema 時
 

@@ -63,11 +63,9 @@ AS
 		IF @owner_id <> @client_id THROW 50306, N'此購買紀錄不屬於這筆預約的客戶', 1;
 		IF @refund_at IS NOT NULL THROW 50307, N'此購買紀錄已退費', 1;
 
-		--- 新購買紀錄剩餘堂數檢查（扣堂規則與 usp_booking_client 相同；no_show 不扣堂）---
+		--- 新購買紀錄剩餘堂數檢查（扣堂規則見 fn_get_used_session_count）---
 		-- 這筆預約目前還掛在原購買紀錄，不會被算進來
-		SELECT @used_count = COUNT(*)
-		FROM dbo.booking
-		WHERE purchased_id = @purchased_id AND status IN (N'completed', N'booked');
+		SELECT @used_count = u.used_count FROM dbo.fn_get_used_session_count(@purchased_id) AS u;
 
 		IF @used_count >= @session_count THROW 50308, N'堂數已用完', 1;
 

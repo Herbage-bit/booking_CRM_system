@@ -45,7 +45,7 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50104 | 購買紀錄不存在 | `@purchased_id` 不存在 | transaction 內（鎖購買紀錄：`UPDLOCK`） |
 | 50105 | 此購買紀錄不屬於該客戶 | `@client_id` 為 NULL，或與購買紀錄的 `client_id` 不同 | transaction 內（鎖購買紀錄：`UPDLOCK`） |
 | 50106 | 此購買紀錄已退費 | 購買紀錄 `refund_at` 不為 NULL | transaction 內（鎖購買紀錄：`UPDLOCK`） |
-| 50107 | 堂數已用完 | 此購買紀錄 booked + completed 的筆數 ≥ `session_count`（no_show、canceled 不扣堂） | transaction 內（靠購買紀錄的鎖保護） |
+| 50107 | 堂數已用完 | 此購買紀錄 booked + completed 的筆數 ≥ `session_count`（no_show、canceled 不扣堂；規則見 `fn_get_used_session_count`） | transaction 內（靠購買紀錄的鎖保護） |
 | 50108 | 操作者不存在或已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
 | 50109 | 該客戶在此時段已有其他預約 | 該客戶（任何一筆購買紀錄）已有非 canceled 的預約與此時段重疊 | transaction 內（鎖客戶：`UPDLOCK`） |
 

@@ -136,7 +136,7 @@ stateDiagram-v2
 
 ## 業務規則
 
-- **堂數**：某筆購買紀錄已使用的堂數 = 狀態為 `booked` + `completed` 的 booking 筆數；`canceled`、`no_show` 不扣堂。剩餘堂數 = `therapy_list.session_count` − 已使用。
+- **堂數**：某筆購買紀錄已使用的堂數 = 狀態為 `booked` + `completed` 的 booking 筆數；`canceled`、`no_show` 不扣堂（定義在 `fn_get_used_session_count`）。剩餘堂數 = `therapy_list.session_count` − 已使用（見 `vw_client_purchased.remaining_count`）。
 - **價格**：`price` 是整個療程的總價，單堂價 = `price / session_count`（見 `vw_booking_detail.single_session_price`）。抽成比例 `commission_rate` 刻意只存到小數點後兩位（整數百分比，例如 0.50）。已上架的品項不改價，要調整就設定 `retired_on` 停售，再新增一筆。
 - **退費**：`refund_at` 有值就視為已退費，不可再約課。
 - **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；但作為操作者時，到 `resigned_on` 當天才失去權限。兩者刻意不同。
@@ -170,10 +170,17 @@ stateDiagram-v2
 | `ix_booking_log_booking_id_acted_at` | `booking_log(booking_id, acted_at)` | 查單一預約的操作歷程 |
 | `ix_booking_log_operator` | `booking_log(operator)` | FK、查某員工的操作 |
 
-## Stored procedure 與 view
+## Stored procedure、view 與 function
+
+查詢分工：
+- **view**：參數只用來篩選結果的查詢（日曆、預約列表、客戶購課清單）。後端 `SELECT` view，由 Python 以參數化查詢組 WHERE、排序與分頁。
+- **inline table-valued function**：SP 與報表要共用的商業規則，或參數會影響計算過程的查詢（例如業績的日期區間）。不用 scalar / multi-statement function。
+- `vw_booking_detail` 是「一筆預約一列」，不要 join `booking_log`，操作歷程另外查。
 
 | 物件 | 用途 | 狀態 |
 |---|---|---|
+| `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
+| `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
 | `usp_booking_client` | 客戶預約時段（book），含堂數與客戶時段重疊檢查 | 已完成 |
 | `usp_reschedule_booking` | 修改時段的時間與治療師（update），含治療師與客戶時段重疊檢查 | 已完成 |

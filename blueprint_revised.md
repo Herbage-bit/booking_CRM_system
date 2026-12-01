@@ -228,8 +228,11 @@ booking_log{
 4. view / function設計
    - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
+   - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
+   - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
+   - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
-     1. fn_get_client_purchased: 查看客戶療程、購課紀錄與剩餘堂數（扣堂規則需與 `usp_booking_client`、`usp_change_booking_purchase` 一致）
+     1. fn_get_used_session_count: 某筆購買紀錄的已用堂數（booked、completed 扣堂；no_show、canceled 不扣），`vw_client_purchased` 以此計算剩餘堂數 ✅ 已完成
      2. fn_get_employee_performance: 查員工業績
 5. Stored procedure設計
    - 錯誤代碼見 `db/error_codes.md`
