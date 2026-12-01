@@ -1,0 +1,41 @@
+# 自費物理治療個案管理 CRM
+
+結訓專題。前端 React/Vite、後端 Python FastAPI、資料庫 SQL Server，Docker 部署到 AWS。整體規劃見 `blueprint_revised.md`。
+
+## 資料庫
+
+- 資料庫 `booking_sys`，物件一律放 `dbo`。
+- 結構總覽：`db/schema.md`（表格、ER 圖、booking 狀態、業務規則、索引）。動 schema 前先讀它。
+- SP 錯誤代碼：`db/error_codes.md`。
+
+### 檔案
+
+- `db/migration/V###_<說明>.sql`：表格、欄位、constraint、索引的變更，依版號順序執行。已套用的 migration 不要改，要調整就新增下一版。
+- `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。
+
+### 改 schema 時
+
+1. 新增 migration，並寫成可重複執行：用 `IF NOT EXISTS` / `COL_LENGTH` / `OBJECT_ID` 先檢查（V001 是例外，會 DROP 重建）。
+2. 新增欄位和引用它的 constraint 要分在不同的 `GO` 批次。
+3. 加 constraint 前，先回填舊資料，讓舊資料符合新規則。
+4. 新的表格與欄位要寫 `MS_Description`；已存在就 update，否則 add（參考 V004 的寫法）。
+5. 同步更新文件（**表格、欄位、constraint、view、SP、function 有任何變動都要做**，不能只改 SQL）：
+   - `db/schema.md`
+   - `blueprint_revised.md` 的「4. 資料庫設計」：ER 圖欄位與型態、設計說明、view / function / SP 清單
+   - 有新的錯誤代碼就更新 `db/error_codes.md`
+
+### 命名
+
+- 表格、欄位用 snake_case 單數名詞；主鍵為 `<表格>_id`，`INT IDENTITY`，資料量大的表格（交易、預約、紀錄）用 `BIGINT`。
+- 日期用 `_on`（`DATE`），時間點用 `_at`（`DATETIME2(3)`）；預約的起訖時間用 `DATETIME2(0)`。
+- constraint 與索引的前綴：`pk_<表格>`、`fk_<表格>_<參照表>`、`uq_<表格>_<欄位>`、`ck_<表格>_<規則>`、`df_<表格>_<欄位>`、`ix_<表格>_<欄位>`。V001 有幾個 constraint 沒帶表格名（例如 `ck_status`），新的一律要帶。
+- 字串一律 `NVARCHAR`，字串常值加 `N` 前綴。列舉值用 `NVARCHAR` 搭配 `CHECK (... IN (...))`。
+- 停業、離職、停售、退費用可為 NULL 的日期欄位表示，不加旗標、不刪資料。
+
+### Stored procedure
+
+- 寫入 `booking` 只能透過 SP，且要在同一個 transaction 內寫一筆 `booking_log`。SP 參數要帶 `@operator`。
+- 開頭 `SET NOCOUNT ON; SET XACT_ABORT ON;`。不需查表或不需鎖的檢查放在 transaction 前；需要鎖的放在 `BEGIN TRY / BEGIN TRAN` 內，`CATCH` 裡先 `ROLLBACK` 再 `THROW`。
+- 錯誤用 `THROW <代碼>, N'<訊息>', 1`，每支 SP 從 `db/error_codes.md` 分配一個 100 碼的區段；代碼不可重複使用。
+- 同時鎖多張表時，順序一律 `booking` → `client_purchased` → `client`，避免 deadlock。
+- 不刪除 booking：取消（包括撤掉沒人預約的空時段）一律改成 `canceled`。

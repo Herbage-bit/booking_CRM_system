@@ -1,0 +1,165 @@
+USE booking_sys;
+GO
+
+-- 修改時段：更改起訖時間與上課治療師。
+--   pending（空時段）與 booked（已預約）都可以改；已預約的時段客戶與購買紀錄不變。
+--   換療程用 usp_change_booking_purchase；換客戶要先取消再重新預約。
+CREATE OR ALTER PROCEDURE dbo.usp_reschedule_booking
+	@operator INT,
+	@booking_id BIGINT,
+	@employee_id INT,
+	@started_at DATETIME2(0),
+	@ended_at DATETIME2(0)
+
+AS
+	BEGIN
+	SET NOCOUNT ON;
+	SET XACT_ABORT ON;
+
+	DECLARE
+		@now DATETIME2(3) = SYSDATETIME(),
+		@status NVARCHAR(20),
+		@old_employee_id INT,
+		@old_started_at DATETIME2(0),
+		@old_ended_at DATETIME2(0),
+		@purchased_id BIGINT,
+		@client_id INT,
+		@client_lock INT,
+		@note NVARCHAR(200);
+
+	--- 操作者檢查（不需鎖，先擋）---
+	IF NOT EXISTS (
+		SELECT 1 FROM dbo.employee
+		WHERE employee_id = @operator
+		  AND (resigned_on IS NULL OR resigned_on > CAST(@now AS DATE))
+	)
+	BEGIN
+		THROW 50201, N'操作者不存在或已離職', 1;
+	END;
+
+	--- 時間參數檢查（不需查表，先擋）---
+	IF @ended_at <= @started_at
+	BEGIN
+		THROW 50202, N'結束時間必須晚於開始時間', 1;
+	END;
+
+	IF @started_at <= @now
+	BEGIN
+		THROW 50203, N'不可改到過去的時段', 1;
+	END;
+
+	--- 治療師檢查（與 usp_create_booking 相同：登記了離職日就不能再排新時段）---
+	IF NOT EXISTS (
+		SELECT 1 FROM dbo.employee WHERE employee_id = @employee_id
+	)
+	BEGIN
+		THROW 50204, N'治療師不存在', 1;
+	END;
+
+	IF EXISTS (
+		SELECT 1 FROM dbo.employee WHERE employee_id = @employee_id AND resigned_on IS NOT NULL
+	)
+	BEGIN
+		THROW 50205, N'治療師已離職', 1;
+	END;
+
+	BEGIN TRY
+		BEGIN TRAN;
+
+		--- 原時段檢查（鎖時段）---
+		SELECT
+			@status = status,
+			@old_employee_id = employee_id,
+			@old_started_at = started_at,
+			@old_ended_at = ended_at,
+			@purchased_id = purchased_id
+		FROM dbo.booking WITH (UPDLOCK)
+		WHERE booking_id = @booking_id;
+
+		IF @status IS NULL THROW 50206, N'該時段不存在', 1;
+		IF @status NOT IN (N'pending', N'booked') THROW 50207, N'只有開放中或已預約的時段可以修改', 1;
+		IF @old_started_at <= @now THROW 50208, N'該時段已開始，不可修改', 1;
+		IF @old_employee_id = @employee_id
+		   AND @old_started_at = @started_at
+		   AND @old_ended_at = @ended_at
+			THROW 50209, N'時間與治療師都沒有變動', 1;
+
+		--- 治療師時段重疊檢查 ---
+		-- 排除這筆時段本身，否則時間只挪一點（新舊時段重疊）就會撞到自己。
+		-- HOLDLOCK 鎖住查詢範圍，與 usp_create_booking 相同，避免同時寫入重疊的時段。
+		IF EXISTS (
+			SELECT 1
+			FROM dbo.booking WITH (UPDLOCK, HOLDLOCK)
+			WHERE employee_id = @employee_id
+			  AND booking_id <> @booking_id
+			  AND status <> N'canceled'
+			  AND started_at < @ended_at
+			  AND ended_at   > @started_at
+		)
+		THROW 50210, N'該治療師在新時段已有其他時段', 1;
+
+		--- 已預約：客戶時段重疊檢查 ---
+		IF @status = N'booked'
+		BEGIN
+			-- 客戶從原本的購買紀錄取得，不由外部傳入（購買紀錄的 client_id 不會變動，不需鎖）
+			SELECT @client_id = client_id
+			FROM dbo.client_purchased
+			WHERE purchased_id = @purchased_id;
+
+			-- 鎖客戶這一列，與 usp_booking_client 一樣讓同一位客戶的操作依序執行
+			SELECT @client_lock = client_id
+			FROM dbo.client WITH (UPDLOCK)
+			WHERE client_id = @client_id;
+
+			IF EXISTS (
+				SELECT 1
+				FROM dbo.booking AS b
+				JOIN dbo.client_purchased AS cp ON cp.purchased_id = b.purchased_id
+				WHERE cp.client_id = @client_id
+				  AND b.booking_id <> @booking_id
+				  AND b.status <> N'canceled'
+				  AND b.started_at < @ended_at
+				  AND b.ended_at   > @started_at
+			)
+			THROW 50211, N'該客戶在新時段已有其他預約', 1;
+		END;
+
+		UPDATE dbo.booking
+			SET employee_id = @employee_id,
+				started_at = @started_at,
+				ended_at = @ended_at
+			WHERE booking_id = @booking_id;
+
+		--- 操作紀錄 ---
+		-- booking 只保留新值，舊值記在 note，只寫有變動的項目
+		SET @note = CONCAT(
+			CASE WHEN @old_started_at <> @started_at OR @old_ended_at <> @ended_at
+				THEN CONCAT(
+					N'時間 ',
+					CONVERT(NVARCHAR(16), @old_started_at, 120), N'~', CONVERT(NVARCHAR(16), @old_ended_at, 120),
+					N' → ',
+					CONVERT(NVARCHAR(16), @started_at, 120), N'~', CONVERT(NVARCHAR(16), @ended_at, 120))
+			END,
+			CASE WHEN (@old_started_at <> @started_at OR @old_ended_at <> @ended_at)
+			      AND @old_employee_id <> @employee_id
+				THEN N'；'
+			END,
+			CASE WHEN @old_employee_id <> @employee_id
+				THEN CONCAT(N'治療師 ', @old_employee_id, N' → ', @employee_id)
+			END
+		);
+
+		INSERT INTO dbo.booking_log
+			(booking_id, action, from_status, to_status, actor_type, operator, acted_at, note)
+		VALUES
+			(@booking_id, N'update', @status, @status, N'employee', @operator, @now, @note);
+
+		COMMIT;
+	END TRY
+	BEGIN CATCH
+	IF @@TRANCOUNT > 0 ROLLBACK;
+			THROW;
+	END CATCH;
+
+	END;
+GO
