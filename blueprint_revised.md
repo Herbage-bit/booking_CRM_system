@@ -236,7 +236,7 @@ booking_log{
    - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
    - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
-   - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、時段取自 log 的快照（不是 booking 目前的值），`prev_*` 欄位是同一預約前一筆 log 的快照，前端比較兩者即可顯示「療程 A → 療程 B」✅ 已完成
+   - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、時段從 log 的快照 join（不是 booking 目前的值）。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢，前端比較相鄰兩筆即可顯示「療程 A → 療程 B」✅ 已完成
    - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：

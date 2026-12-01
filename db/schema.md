@@ -150,7 +150,7 @@ stateDiagram-v2
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
   - 同一治療師的時段不可重疊：開設時段（`usp_create_booking`）、修改時段（`usp_reschedule_booking`）時檢查。
   - 同一客戶的預約不可重疊（跨購買紀錄、跨治療師）：客戶預約（`usp_booking_client`）、修改已預約時段（`usp_reschedule_booking`）時檢查。
-- **修改預約**：分成兩支 SP，`booking_log.action` 都是 `update`。新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（`vw_booking_log_detail` 的 `prev_*` 欄位）。
+- **修改預約**：分成兩支 SP，`booking_log.action` 都是 `update`。新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（查 `vw_booking_log_detail` 後由前端比較相鄰兩筆）。
   - `usp_reschedule_booking`：改時間與治療師，pending、booked 都可以，限原時段尚未開始。
   - `usp_change_booking_purchase`：更換已預約時段的購買紀錄（療程），只限 booked，新購買紀錄須屬於同一位客戶、未退費、還有堂數。
   - 不能換客戶：要換人就先取消再重新預約。
@@ -193,7 +193,7 @@ stateDiagram-v2
 |---|---|---|
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
 | `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
-| `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、時段取自快照，`prev_*` 為操作前的值。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢 | 已完成 |
+| `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
 | `usp_booking_client` | 客戶預約時段（book），含堂數與客戶時段重疊檢查 | 已完成 |
 | `usp_reschedule_booking` | 修改時段的時間與治療師（update），含治療師與客戶時段重疊檢查 | 已完成 |
