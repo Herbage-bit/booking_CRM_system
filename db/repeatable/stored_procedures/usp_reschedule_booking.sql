@@ -24,6 +24,7 @@ AS
 		@old_started_at DATETIME2(0),
 		@old_ended_at DATETIME2(0),
 		@purchased_id BIGINT,
+		@clinic_id INT,
 		@client_id INT,
 		@client_lock INT;
 
@@ -62,6 +63,9 @@ AS
 	BEGIN
 		THROW 50205, N'治療師已離職', 1;
 	END;
+
+	-- 時段的分院跟著新的治療師（治療師不跨分院），與 usp_create_booking 相同取治療師目前所屬的分院
+	SELECT @clinic_id = clinic_id FROM dbo.employee WHERE employee_id = @employee_id;
 
 	BEGIN TRY
 		BEGIN TRAN;
@@ -126,17 +130,18 @@ AS
 
 		UPDATE dbo.booking
 			SET employee_id = @employee_id,
+				clinic_id = @clinic_id,
 				started_at = @started_at,
 				ended_at = @ended_at
 			WHERE booking_id = @booking_id;
 
-		--- 操作紀錄（快照記新的治療師與時段；舊值就是同一預約前一筆 log 的快照）---
+		--- 操作紀錄（快照記新的治療師、分院與時段；舊值就是同一預約前一筆 log 的快照）---
 		INSERT INTO dbo.booking_log
 			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
-			 purchased_id, employee_id, started_at, ended_at, reason)
+			 purchased_id, employee_id, clinic_id, started_at, ended_at, reason)
 		VALUES
 			(@booking_id, N'update', @status, @status, N'employee', @operator, @now,
-			 @purchased_id, @employee_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
+			 @purchased_id, @employee_id, @clinic_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
 
 		COMMIT;
 	END TRY

@@ -22,6 +22,7 @@ AS
 		@status NVARCHAR(20),
 		@old_purchased_id BIGINT,
 		@employee_id INT,
+		@clinic_id INT,
 		@started_at DATETIME2(0),
 		@ended_at DATETIME2(0),
 		@client_id INT,
@@ -45,7 +46,7 @@ AS
 
 		--- 預約檢查（鎖時段）---
 		SELECT @status = status, @old_purchased_id = purchased_id,
-			@employee_id = employee_id, @started_at = started_at, @ended_at = ended_at
+			@employee_id = employee_id, @clinic_id = clinic_id, @started_at = started_at, @ended_at = ended_at
 		FROM dbo.booking WITH (UPDLOCK)
 		WHERE booking_id = @booking_id;
 
@@ -81,10 +82,10 @@ AS
 		--- 操作紀錄（快照記新的購買紀錄；舊值就是同一預約前一筆 log 的快照）---
 		INSERT INTO dbo.booking_log
 			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
-			 purchased_id, employee_id, started_at, ended_at, reason)
+			 purchased_id, employee_id, clinic_id, started_at, ended_at, reason)
 		VALUES
 			(@booking_id, N'update', @status, @status, N'employee', @operator, @now,
-			 @purchased_id, @employee_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
+			 @purchased_id, @employee_id, @clinic_id, @started_at, @ended_at, NULLIF(TRIM(@reason), N''));
 
 		COMMIT;
 	END TRY

@@ -11,8 +11,8 @@ SELECT
 	bd.booking_id,
 	bd.employee_id,
 	bd.employee_name,
-	bd.employee_clinic_id   AS clinic_id,
-	bd.employee_clinic_name AS clinic_name,
+	bd.clinic_id,	-- 時段所在的分院（V009），治療師之後轉調也不會改變過去業績的歸屬
+	bd.clinic_name,
 	bd.purchased_list_id    AS list_id,
 	bd.list_name,
 	bd.started_at,

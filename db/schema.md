@@ -9,7 +9,7 @@
 | 表格 | 用途 | 主鍵 |
 |---|---|---|
 | `clinic` | 分院 | `clinic_id` INT |
-| `position` | 身份（職位），例如治療師、客戶 | `position_id` INT |
+| `position` | 身份：1 管理員、2 員工、3 客戶 | `position_id` INT |
 | `employee` | 員工（治療師），含登入帳號 | `employee_id` INT |
 | `client` | 客戶（個案） | `client_id` INT |
 | `therapy_list` | 治療項目（產品），一個療程含多堂課 | `list_id` INT |
@@ -29,10 +29,14 @@ erDiagram
     therapy_list ||--o{ client_purchased : "purchased_list_id"
     client_purchased |o--o{ booking : "purchased_id"
     employee ||--o{ booking : "employee_id（上課治療師）"
+    clinic ||--o{ booking : "clinic_id（時段所在分院）"
     booking ||--o{ booking_log : "booking_id"
     employee |o--o{ booking_log : "operator"
     employee ||--o{ booking_log : "employee_id（快照）"
     client_purchased |o--o{ booking_log : "purchased_id（快照）"
+    clinic ||--o{ booking_log : "clinic_id（快照）"
+    employee ||--o{ client_purchased : "purchased_operator"
+    employee |o--o{ client_purchased : "refund_operator"
 
     clinic {
         int clinic_id PK
@@ -60,7 +64,7 @@ erDiagram
         int client_id PK
         nvarchar client_name
         int position_id FK
-        nvarchar phone
+        nvarchar phone UK "NULL = 沒留電話"
         nvarchar sex "male / female / unknown"
         date birth_on
         int clinic_visit FK
@@ -80,13 +84,16 @@ erDiagram
         int client_id FK
         int purchased_list_id FK
         datetime2 purchased_at
+        int purchased_operator FK "建立購買的員工"
         datetime2 refund_at "NULL = 未退費"
         nvarchar refund_reason
+        int refund_operator FK "辦理退費的員工，與 refund_at 同時有值"
     }
     booking {
         bigint booking_id PK
         bigint purchased_id FK "pending 時為 NULL"
         int employee_id FK
+        int clinic_id FK "時段所在分院，開設時取治療師的分院"
         datetime2 started_at
         datetime2 ended_at
         nvarchar status
@@ -108,6 +115,7 @@ erDiagram
         datetime2 acted_at
         bigint purchased_id FK "快照，pending 時為 NULL"
         int employee_id FK "快照：上課治療師"
+        int clinic_id FK "快照：時段所在分院"
         datetime2 started_at "快照"
         datetime2 ended_at "快照"
         nvarchar reason "使用者輸入的原因"
@@ -145,15 +153,19 @@ stateDiagram-v2
 
 - **堂數**：某筆購買紀錄已使用的堂數 = 狀態為 `booked` + `completed` 的 booking 筆數；`canceled`、`no_show` 不扣堂（定義在 `fn_get_used_session_count`）。剩餘堂數 = `therapy_list.session_count` − 已使用（見 `vw_client_purchased.remaining_count`）。
 - **價格**：`price` 是整個療程的總價，單堂價 = `price / session_count`（見 `vw_booking_detail.single_session_price`）。抽成比例 `commission_rate` 刻意只存到小數點後兩位（整數百分比，例如 0.50）。已上架的品項不改價，要調整就設定 `retired_on` 停售，再新增一筆。
-- **業績**：只有 `completed` 的課認列業績，以 `started_at` 歸屬日期；抽成 = `vw_booking_detail.single_session_price`（已四捨五入到小數兩位）× `commission_rate`，結果再四捨五入到小數兩位（見 `vw_employee_performance_detail`）。
+- **業績**：只有 `completed` 的課認列業績，以 `started_at` 歸屬日期、以 `booking.clinic_id` 歸屬分院（不是治療師目前的分院）；抽成 = `vw_booking_detail.single_session_price`（已四捨五入到小數兩位）× `commission_rate`，結果再四捨五入到小數兩位（見 `vw_employee_performance_detail`）。
+  - 退費不影響已完成的課：退費前已完成的堂數照樣認列業績與抽成（治療師已經上了課），`vw_employee_performance_detail` 刻意不過濾 `refund_at`。續課率則把已退費的購買整筆排除（見下一條），兩者立場刻意不同，續課率的處理之後再檢討。
 - **續課率**：截止時間（不含）前，有 2 筆以上「有效購買」的客戶數 ÷ 有 1 筆以上「有效購買」的客戶數 × 100，取小數兩位；沒有任何客戶時為 NULL（定義在 `fn_rebuy_rate`）。有效購買 = 截止前購買、`refund_at` 為 NULL，且截止前至少完成（`completed`、`completed_at` 早於截止時間）一堂課。從沒上過課的購買不算數，只買不上課不算回來上課。
   - **依員工**（`@employee_id`）：該員工在這筆購買中至少完成過一堂，這筆購買就算該員工的；客戶要有 2 筆以上算該員工的購買才算續課。一筆療程由多位員工上課時，會同時算給每一位，所以各員工的客戶數加總可能大於整體。
   - **依療程**（`@therapy_list_id`）：只計算這個療程的購買，同一療程買 2 次以上才算續課；換買其他療程不算。不是「第一次買這個療程的客戶之後有沒有回來」。
   - 兩個條件可以同時使用；都傳 NULL 就是整體。
   - 退費以**目前**的 `refund_at` 判斷：之後才退費的購買，查過去期間時也會被排除，所以同一段期間的續課率可能隨之後的退費而改變。
   - 是從開業累計到截止時間的比例，不是期間內的比例。
-- **退費**：`refund_at` 有值就視為已退費，不可再約課。
-- **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；但作為操作者時，到 `resigned_on` 當天才失去權限。兩者刻意不同。
+- **身份（`position_id`）**：1 = 管理員、2 = 員工、3 = 客戶。`employee.position_id` 為 1 或 2，`client.position_id` 一律為 3（由 `usp_add_client` 寫入，不由外部傳入）。SP 與後端可以直接使用這三個編號，所以建立 `position` 資料時要依此順序。
+- **客戶電話**：有填的電話不可與其他客戶重複（綁定 LINE 時以手機號碼找人）；沒留電話存 NULL。由 filtered unique index `uq_client_phone`（V008）保證；`usp_add_client`、`usp_update_client` 仍會先檢查，以回傳中文錯誤訊息。
+- **退費**：`refund_at` 有值就視為已退費，不可再約課。退費後不能恢復。
+- **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次，所以不另開 log 表，操作者直接記在同一列：`purchased_operator`（必填）、`refund_operator`（與 `refund_at` 同時有值或同時為 NULL，`ck_client_purchased_refund_operator`）。記的是在系統上操作的員工（通常是櫃台），不是銷售人員，不用來算業績。V007 之前的紀錄以編號最小的管理員回填。
+- **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；離職日之前已開好的時段照常可以預約，離職日當天（含）之後的時段則不能預約（`usp_booking_client` 50110）。作為操作者時，到 `resigned_on` 當天才失去權限。三者刻意不同。
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
   - 同一治療師的時段不可重疊：開設時段（`usp_create_booking`）、修改時段（`usp_reschedule_booking`）時檢查。
   - 同一客戶的預約不可重疊（跨購買紀錄、跨治療師）：客戶預約（`usp_booking_client`）、修改已預約時段（`usp_reschedule_booking`）時檢查。
@@ -162,9 +174,10 @@ stateDiagram-v2
   - `usp_change_booking_purchase`：更換已預約時段的購買紀錄（療程），只限 booked，新購買紀錄須屬於同一位客戶、未退費、還有堂數。
   - 不能換客戶：要換人就先取消再重新預約。
 - **取消**：時段開始後不能取消。不刪除 booking，一律改為 `canceled`。治療師撤掉沒人預約的空時段也是 cancel（`canceled_by = employee`，`purchased_id` 維持 NULL）。`canceled_by` 記誰要取消，`booking_log.actor_type` / `operator` 記誰在系統上操作。
+- **時段的分院（`booking.clinic_id`）**：治療師不跨分院，所以由 SP 取治療師當下所屬的分院寫入，不由外部傳入。`usp_create_booking` 開設時寫入；`usp_reschedule_booking` 改派或改時間時，依（新）治療師目前的分院重寫；客戶取消後重新開放的時段沿用原時段的分院；`usp_change_booking_purchase`、`usp_booking_client` 不改分院。治療師轉調後，已開好的時段與過去的業績都留在原分院；未來的時段要改到新分院，就用 `usp_reschedule_booking` 重新排或取消重開。V009 之前的時段以套用當下治療師的分院回填（近似值）。
 - **鎖的順序**：同時鎖多張表時，一律 `booking` → `client_purchased` → `client`。
 - **操作紀錄**：所有寫入 `booking` 的動作都透過 stored procedure，並在同一個 transaction 內寫一筆 `booking_log`。誰在何時做了什麼一律查 `booking_log`（`booking` 本身不記操作者）。
-  - 每筆 log 都記下操作完成後這筆預約的快照：`purchased_id`、`employee_id`、`started_at`、`ended_at`。`booking` 只保留目前的值，歷程要看當時的療程、治療師、時段，一律用快照，不要 join `booking`。
+  - 每筆 log 都記下操作完成後這筆預約的快照：`purchased_id`、`employee_id`、`clinic_id`、`started_at`、`ended_at`。`booking` 只保留目前的值，歷程要看當時的療程、治療師、分院、時段，一律用快照，不要 join `booking`。
   - `reason` 是使用者輸入的原因（`usp_change_status`、`usp_reschedule_booking`、`usp_change_booking_purchase` 的選填參數 `@reason`，空白會存成 NULL）；`note` 是系統產生的說明（例如客戶取消後新時段的編號）。
   - V006 之前的紀錄，快照是套用 V006 當下以 booking 的值回填的近似值。
 - **以日期欄位表示狀態**：停業、離職、停售、退費都用可為 NULL 的日期欄位（`closed_on`、`resigned_on`、`retired_on`、`refund_at`），不另設旗標欄位，也不刪除資料。
@@ -176,18 +189,23 @@ stateDiagram-v2
 | 索引 | 欄位 | 用途 |
 |---|---|---|
 | `uq_client_line_id` | `client(line_id)` WHERE NOT NULL | LINE 帳號唯一（filtered unique index） |
+| `uq_client_phone` | `client(phone)` WHERE NOT NULL | 客戶電話唯一（filtered unique index），也讓 SP 查電話時只鎖該號碼 |
 | `ix_employee_position_id` | `employee(position_id)` | FK |
 | `ix_employee_clinic_id` | `employee(clinic_id)` | FK |
 | `ix_client_position_id` | `client(position_id)` | FK |
 | `ix_client_clinic_visit` | `client(clinic_visit)` | FK |
 | `ix_client_purchased_client_id` | `client_purchased(client_id)` | FK |
 | `ix_client_purchased_purchased_list_id` | `client_purchased(purchased_list_id)` | FK |
+| `ix_client_purchased_purchased_operator` | `client_purchased(purchased_operator)` | FK、查某位員工建立的購買 |
+| `ix_client_purchased_refund_operator` | `client_purchased(refund_operator)` | FK、查某位員工辦理的退費 |
 | `ix_booking_purchased_id` | `booking(purchased_id)` | FK、計算堂數 |
 | `ix_booking_employee_id_started_at` | `booking(employee_id, started_at)` | FK、查某治療師的時段、檢查重疊 |
+| `ix_booking_clinic_id_started_at` | `booking(clinic_id, started_at)` | FK、查某分院某段期間的時段與業績 |
 | `ix_booking_log_booking_id_acted_at` | `booking_log(booking_id, acted_at)` | 查單一預約的操作歷程 |
 | `ix_booking_log_operator` | `booking_log(operator)` | FK、查某員工的操作 |
 | `ix_booking_log_purchased_id` | `booking_log(purchased_id)` | FK、查某筆購買紀錄的異動歷程 |
 | `ix_booking_log_employee_id` | `booking_log(employee_id)` | FK、查某位治療師的時段異動 |
+| `ix_booking_log_clinic_id` | `booking_log(clinic_id)` | FK |
 
 ## Stored procedure、view 與 function
 
@@ -201,14 +219,18 @@ stateDiagram-v2
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
 | `fn_rebuy_rate` | 續課率：截止時間前的客戶數（`client_count`）、續課客戶數（`client_rebuy_count`）與續課率（`rebuy_rate`，%），回傳一列。參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`，後兩個傳 NULL 表示不篩選；參數都在彙總前套用，所以用 function 而不是 view。T-SQL 的 function 參數即使有預設值也不能省略，要傳 NULL 或 `DEFAULT`：`SELECT * FROM dbo.fn_rebuy_rate(@before, NULL, NULL)`。列出每位員工：`FROM dbo.employee AS e CROSS APPLY dbo.fn_rebuy_rate(@before, e.employee_id, NULL)` | 已完成 |
 | `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
-| `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 | 已完成 |
+| `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、分院、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
-| `usp_booking_client` | 客戶預約時段（book），含堂數與客戶時段重疊檢查 | 已完成 |
+| `usp_booking_client` | 客戶預約時段（book），含堂數、客戶時段重疊與治療師離職檢查 | 已完成 |
 | `usp_reschedule_booking` | 修改時段的時間與治療師（update），含治療師與客戶時段重疊檢查 | 已完成 |
 | `usp_change_booking_purchase` | 更換已預約時段的療程（update），含堂數檢查 | 已完成 |
-| `vw_booking_detail` | 預約明細，join 治療師、客戶、分院、療程；療程總價（`total_session_price`）與單堂價（`single_session_price`）只在這裡計算，其他 view 要用就建在它上面 | 已完成 |
-| `vw_employee_performance_detail` | 業績明細，一堂已完成（`completed`）的課一列。建在 `vw_booking_detail` 上，沿用其 `single_session_price`，只多算抽成金額（`single_session_price` × `commission_rate`）；部署時 `vw_booking_detail` 要先建。不在 view 裡彙總：後端以 `WHERE employee_id = ? AND started_at >= ? AND started_at < ?` 篩選後自行 `GROUP BY` | 已完成 |
+| `vw_booking_detail` | 預約明細，join 治療師、客戶、分院、療程；`clinic_id` / `clinic_name` 是時段所在的分院（`booking.clinic_id`），`client_clinic_*` 是客戶的分院；療程總價（`total_session_price`）與單堂價（`single_session_price`）只在這裡計算，其他 view 要用就建在它上面 | 已完成 |
+| `vw_employee_performance_detail` | 業績明細，一堂已完成（`completed`）的課一列。建在 `vw_booking_detail` 上，沿用其 `single_session_price`，只多算抽成金額（`single_session_price` × `commission_rate`）；部署時 `vw_booking_detail` 要先建。不在 view 裡彙總：後端以 `WHERE employee_id = ? AND started_at >= ? AND started_at < ?` 篩選後自行 `GROUP BY`；分院業績以 `clinic_id`（時段所在分院）篩選 | 已完成 |
 | `usp_change_status` | 取消、報到完課、爽約（cancel / complete / no_show）；取消也涵蓋撤掉空時段 | 已完成 |
+| `usp_add_client` | 新增客戶，`position_id` 固定為 3；檢查分院存在且未停業、電話不重複，`@client_id` 回傳新編號 | 已完成 |
+| `usp_purchase_course` | 購買療程，操作者記在 `purchased_operator`；檢查操作者在職、療程存在且未停售、客戶存在，`@purchased_id` 回傳新編號 | 已完成 |
+| `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約（鎖住購買紀錄後才檢查） | 已完成 |
+| `usp_update_client` | 修改客戶資料（姓名、電話、性別、生日、初診日、分院），整筆覆蓋；不改 `position_id`、`line_id`。檢查電話不與其他客戶重複；只有換到停業分院時才擋 | 已完成 |
 
 `usp_change_status` 允許的狀態變更：
 
@@ -235,3 +257,6 @@ stateDiagram-v2
 | V004 | 新增 `booking_log`，回填既有 booking 的操作紀錄 |
 | V005 | 移除 `booking.operator`（改由 `booking_log` 記錄），之後須重建 `vw_booking_detail` |
 | V006 | `booking_log` 新增快照欄位（`purchased_id`、`employee_id`、`started_at`、`ended_at`）與 `reason`，回填既有紀錄；之後須重建五支寫入 booking 的 SP 與 `vw_booking_log_detail` |
+| V007 | `client_purchased` 新增 `purchased_operator`、`refund_operator`，以管理員回填既有紀錄，加上 FK、CHECK 與索引 |
+| V008 | `client.phone` 去除前後空白、空字串改為 NULL，建立 filtered unique index `uq_client_phone`（有重複電話時中止） |
+| V009 | `booking`、`booking_log` 新增 `clinic_id`（時段所在分院、快照），以治療師目前的分院回填，加上 FK 與索引；之後須重建五支寫入 booking 的 SP 與 `vw_booking_detail`、`vw_employee_performance_detail`、`vw_booking_log_detail` |

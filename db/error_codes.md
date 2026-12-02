@@ -15,7 +15,11 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50201–50299 | `usp_reschedule_booking` | 修改時段（時間、治療師） |
 | 50301–50399 | `usp_change_booking_purchase` | 更換已預約時段的療程（購買紀錄） |
 | 50401–50499 | `usp_change_status` | 取消、報到完課、爽約 |
-| 50501–50599 | （未分配） | |
+| 50501–50599 | `usp_add_client` | 新增客戶 |
+| 50601–50699 | `usp_update_client` | 修改客戶資料 |
+| 50701–50799 | `usp_purchase_course` | 購買療程 |
+| 50801–50899 | `usp_refund` | 退費 |
+| 50901–50999 | （未分配） | |
 
 代碼一經使用就不要改變意義；檢查拿掉後，該代碼保留不再重複使用。
 
@@ -31,7 +35,7 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50006 | 結束時間必須晚於開始時間 | `@ended_at` ≤ `@started_at` | transaction 前 |
 | 50007 | 不可開設過去的時段 | `@started_at` ≤ 現在 | transaction 前 |
 
-檢查順序：50006 → 50007 → 50002 → 50003 → 50001 → 50005
+檢查順序：50001 → 50006 → 50007 → 50002 → 50003 → 50005
 
 50003 與 50001 的離職判斷刻意不同：治療師只要登記了離職日（即使還沒到），就不能再開新時段；操作者則到離職日當天才失去操作權限，離職前仍可替別人操作。
 
@@ -48,8 +52,11 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50107 | 堂數已用完 | 此購買紀錄 booked + completed 的筆數 ≥ `session_count`（no_show、canceled 不扣堂；規則見 `fn_get_used_session_count`） | transaction 內（靠購買紀錄的鎖保護） |
 | 50108 | 操作者不存在或已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
 | 50109 | 該客戶在此時段已有其他預約 | 該客戶（任何一筆購買紀錄）已有非 canceled 的預約與此時段重疊 | transaction 內（鎖客戶：`UPDLOCK`） |
+| 50110 | 治療師在此時段已離職，不能預約 | 時段治療師的 `resigned_on` ≤ 時段 `started_at` 的日期 | transaction 內（鎖時段後讀治療師） |
 
-檢查順序：50108 → 50101 → 50102 → 50103 → 50104 → 50105 → 50106 → 50107 → 50109
+檢查順序：50108 → 50101 → 50102 → 50103 → 50110 → 50104 → 50105 → 50106 → 50107 → 50109
+
+50110 與 50003 不同：治療師登記離職後不能再開新時段（50003），但離職日之前已開好的時段照常可以預約；只有離職日當天（含）之後的時段會被 50110 擋下。用鎖住時段後讀到的治療師判斷，因為時段可能被 `usp_reschedule_booking` 改派。
 
 鎖的順序：時段（booking）→ 購買紀錄（client_purchased）→ 客戶（client）。其他 SP 同時鎖這幾張表時要維持相同順序，避免 deadlock。
 
@@ -96,8 +103,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 | 代碼 | 訊息 | 觸發條件 | 檢查位置 |
 |---|---|---|---|
-| 50401 | 該名員工不存在或是已離職 | `@operator` 不存在，或 `resigned_on` 不為 NULL | transaction 前 |
-| 50402 | 狀態只能改為取消、完課或爽約 | `@status` 不是 canceled / completed / no_show | transaction 前 |
+| 50401 | 該名員工不存在或是已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 50402 | 狀態只能改為取消、完課或爽約 | `@status` 為 NULL，或不是 canceled / completed / no_show | transaction 前 |
 | 50403 | 預約不存在或已結束 | `@booking_id` 不存在，或狀態已是 completed / canceled / no_show | transaction 內（鎖時段：`UPDLOCK`） |
 | 50404 | 取消時必須指定取消者（client 或 employee） | `@status` 為 canceled，且 `@canceled_by` 為 NULL 或不是 client / employee | transaction 前 |
 | 50405 | 只有已預約的時段可以記完課或爽約 | `@status` 為 completed / no_show，且原狀態不是 booked | transaction 內（鎖時段：`UPDLOCK`） |
@@ -121,9 +128,82 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 鎖的順序：只鎖時段（booking）。客戶取消時以相同治療師與起訖時間新增 pending 時段，原時段被預約期間不可能有重疊的時段，所以不需要範圍鎖或重疊檢查。
 
+## `usp_add_client`（505xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 50501 | 客戶姓名不可空白 | `@client_name` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 50502 | 性別需要是 male、female 或 unknown | `@sex` 為 NULL 或不是 male / female / unknown | transaction 前 |
+| 50503 | 出生日不可晚於今天 | `@birth_on` 為 NULL 或晚於今天 | transaction 前 |
+| 50504 | 初診日不可晚於今天 | `@first_visit_on` 晚於今天（傳 NULL 視為今天） | transaction 前 |
+| 50505 | 初診日不可早於出生日 | `@first_visit_on` < `@birth_on` | transaction 前 |
+| 50506 | 分院不存在 | `@clinic_visit` 不存在 | transaction 前 |
+| 50507 | 分院已停業 | `@clinic_visit` 的 `closed_on` 不為 NULL | transaction 前 |
+| 50508 | 電話號碼已有其他客戶使用 | 已有客戶的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone` 只鎖該號碼） |
+
+檢查順序：50501 → 50502 → 50503 → 50504 → 50505 → 50506 → 50507 → 50508
+
+`@client_name`、`@phone` 會先去掉前後空白，空字串存成 NULL；沒留電話（NULL）的客戶不檢查重複。電話要唯一，是因為客戶綁定 LINE 時以手機號碼找人。資料庫另有 filtered unique index `uq_client_phone`（V008）保底；SP 先檢查，是為了回傳 50508 / 50609 的中文訊息，而不是 2601。這個索引也讓 `HOLDLOCK` 只鎖住該號碼的範圍；沒有索引時會掃整張 `client`、鎖住每一列，不但擋住所有客戶的預約，兩個 `usp_update_client` 同時執行還會 deadlock。
+
+50507 與 50003 相同：分院只要登記了停業日（即使還沒到），就不再接受新客戶建檔。
+
+`position_id` 固定寫入 3（客戶），不由外部傳入。
+
+## `usp_update_client`（506xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 50601 | 客戶姓名不可空白 | `@client_name` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 50602 | 性別需要是 male、female 或 unknown | `@sex` 為 NULL 或不是 male / female / unknown | transaction 前 |
+| 50603 | 出生日不可晚於今天 | `@birth_on` 為 NULL 或晚於今天 | transaction 前 |
+| 50604 | 初診日不可晚於今天 | `@first_visit_on` 為 NULL 或晚於今天 | transaction 前 |
+| 50605 | 初診日不可早於出生日 | `@first_visit_on` < `@birth_on` | transaction 前 |
+| 50606 | 分院不存在 | `@clinic_visit` 不存在 | transaction 前 |
+| 50607 | 客戶不存在 | `@client_id` 不存在 | transaction 內（鎖客戶：`UPDLOCK`） |
+| 50608 | 分院已停業 | `@clinic_visit` 與原本的分院不同，且新分院的 `closed_on` 不為 NULL | transaction 內（鎖客戶：`UPDLOCK`） |
+| 50609 | 電話號碼已有其他客戶使用 | 其他客戶（排除自己）的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone` 只鎖該號碼） |
+
+檢查順序：50601 → 50602 → 50603 → 50604 → 50605 → 50606 → 50607 → 50608 → 50609
+
+整筆覆蓋：每個欄位都要傳目前的值，NULL 不代表「不改」。`@phone` 傳 NULL 或空白就是清掉電話；`@first_visit_on` 與新增時不同，不會預設為今天，避免覆蓋掉原本的初診日。
+
+50608 只擋「換到」停業的分院：原分院停業後，仍可修改這位客戶的其他資料（`@clinic_visit` 傳原本的值）。
+
+不修改 `position_id`（固定為 3）與 `line_id`（由客戶綁定 LINE 時寫入）。
+
+## `usp_purchase_course`（507xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 50701 | 操作者不存在或是已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 50702 | 無此療程 | `@purchased_list_id` 不存在 | transaction 前 |
+| 50703 | 客戶不存在 | `@client_id` 不存在 | transaction 前 |
+| 50704 | 此療程已停售 | `@purchased_list_id` 的 `retired_on` 不為 NULL | transaction 前 |
+
+檢查順序：50701 → 50702 → 50704 → 50703
+
+50704 與 50003、50507 相同：療程只要登記了停售日（即使還沒到），就不能再購買。
+
+操作者記在 `purchased_operator`，購買時間 `purchased_at` 與檢查用的是同一個時間點。購買不影響時段，所以不鎖客戶（客戶也不會被刪除）；檢查都放在 transaction 前。
+
+## `usp_refund`（508xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 50801 | 操作者不存在或是已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 50802 | 該筆訂單不存在，無法退費 | `@purchased_id` 不存在 | transaction 內（`UPDLOCK`） |
+| 50803 | 此筆訂單已經退費了 | `refund_at` 不為 NULL | transaction 內 |
+| 50804 | 請先取消還存在的預約，再退費 | 有使用這筆購買紀錄、狀態為 `booked` 的預約 | transaction 內 |
+
+檢查順序：50801 → 50802 → 50803 → 50804
+
+50804 必須在鎖住購買紀錄之後才檢查。`usp_booking_client`、`usp_change_booking_purchase` 把預約掛到購買紀錄前，也會先用 `UPDLOCK` 鎖住同一列並檢查 `refund_at`，所以這一列就是兩邊的關卡：退費先拿到鎖，預約就會等退費完成後拿到 50106 / 50307；預約先拿到鎖，退費就會等預約完成後拿到 50804。查 `booking` 只是一般讀取（走 `ix_booking_purchased_id`），不鎖 `booking`，也就不違反 `booking` → `client_purchased` → `client` 的鎖定順序。
+
+只擋 `booked`：已完成（`completed`）的課照樣可以退費，退款金額另外計算；時段已過但還沒改成 `completed` 的 `booked` 也會被擋，要先處理狀態。`refund_at` 與 `refund_operator` 在同一個 UPDATE 寫入（`ck_client_purchased_refund_operator`）。`@refund_reason` 選填，空白存成 NULL。
+
 ## 操作紀錄（booking_log）
 
-每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間，以及操作完成後的快照 `purchased_id`、`employee_id`、`started_at`、`ended_at`）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）已實作；之後新增的 SP 也要比照辦理。
+每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間，以及操作完成後的快照 `purchased_id`、`employee_id`、`clinic_id`、`started_at`、`ended_at`）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）已實作；之後新增的 SP 也要比照辦理。
 
 `update` 不改變狀態（`from_status` = `to_status`），而 `booking` 只保留新值，所以新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（查 `vw_booking_log_detail` 後由前端比較相鄰兩筆），不再寫進 `note`。使用者輸入的原因用選填參數 `@reason` 記在 `reason`；`note` 只放系統產生的說明。
 
@@ -136,3 +216,4 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 515 | 欄位不可為 NULL | 參數傳 NULL，寫入 `NOT NULL` 欄位 |
 | 547 | 違反 CHECK 或 FOREIGN KEY constraint | 錯誤訊息內含 constraint 名稱，例如 `ck_booking_status_purchased` |
 | 1205 | Deadlock，交易被選為犧牲者 | 可重試整個交易 |
+| 2601 | 違反唯一索引 | 繞過 SP 寫入重複的值，例如 `uq_client_phone`、`uq_client_line_id` |

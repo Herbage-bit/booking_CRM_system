@@ -12,8 +12,8 @@ b.booking_id,
 b.status,
 b.employee_id,
 e.employee_name,
-e.clinic_id AS employee_clinic_id,
-ce.clinic_name AS employee_clinic_name,
+b.clinic_id,	-- 時段所在的分院（開設當下治療師的分院），業績依此歸屬；不是治療師目前的分院
+cb.clinic_name,
 cp.client_id,
 c.client_name,
 c.clinic_visit   AS client_clinic_id,
@@ -39,7 +39,7 @@ LEFT JOIN dbo.client AS c ON cp.client_id = c.client_id
 LEFT JOIN dbo.therapy_list AS tl ON cp.purchased_list_id = tl.list_id
 LEFT JOIN dbo.clinic AS cc ON c.clinic_visit = cc.clinic_id
 JOIN dbo.employee AS e ON b.employee_id = e.employee_id
-JOIN dbo.clinic AS ce ON e.clinic_id = ce.clinic_id;
+JOIN dbo.clinic AS cb ON b.clinic_id = cb.clinic_id;
 
 GO
 

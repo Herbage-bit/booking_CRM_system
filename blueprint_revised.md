@@ -124,10 +124,14 @@ therapy_list||--|{ client_purchased: ""
 client||--|{ client_purchased: "購買紀錄"
 client_purchased |o--o{ booking: "預約時才綁定"
 employee ||--o{ booking: "上課治療師"
+clinic ||--o{ booking: "時段所在分院"
 booking ||--|{ booking_log: "操作紀錄"
 employee |o--o{ booking_log: "操作者"
 employee ||--o{ booking_log: "當時的上課治療師（快照）"
 client_purchased |o--o{ booking_log: "當時的購買紀錄（快照）"
+clinic ||--o{ booking_log: "當時的分院（快照）"
+employee ||--o{ client_purchased: "建立購買的員工"
+employee |o--o{ client_purchased: "辦理退費的員工"
 
 
 clinic{
@@ -161,7 +165,7 @@ client{
     INT clinic_visit "FK 去哪家院所"
     INT position_id "FK 身份是客戶"
     NVARCHAR(50) line_id "未來會綁定line_id"
-    NVARCHAR(20) phone
+    NVARCHAR(20) phone "不可與其他客戶重複，NULL = 沒留電話"
     NVARCHAR(10) sex "male / female / unknown"
     DATE birth_on "出生日"
     DATE first_visit_on "第一次治療日"
@@ -181,14 +185,17 @@ client_purchased{
     INT client_id "FK 誰買的"
     INT purchased_list_id "FK 買哪一種課"
     DATETIME2(3) purchased_at
+    INT purchased_operator "FK 建立購買的員工"
     DATETIME2(3) refund_at
     NVARCHAR(100) refund_reason "退費原因"
+    INT refund_operator "FK 辦理退費的員工，與 refund_at 同時有值"
 }
 
 booking{
     BIGINT booking_id "PK"
     BIGINT purchased_id "FK 開設時段時為 NULL，客戶預約後才寫入"
     INT employee_id "FK 上課老師是誰"
+    INT clinic_id "FK 時段所在分院，開設時取治療師當下的分院，業績依此歸屬"
     DATETIME2(0) started_at "課程開始時間"
     DATETIME2(0) ended_at
     NVARCHAR(20) status "pending / booked / completed / canceled / no_show"
@@ -211,6 +218,7 @@ booking_log{
     DATETIME2(3) acted_at "操作時間"
     BIGINT purchased_id "FK 快照：操作完成後的購買紀錄，pending 時為 NULL"
     INT employee_id "FK 快照：操作完成後的上課治療師"
+    INT clinic_id "FK 快照：操作完成後的時段分院"
     DATETIME2(0) started_at "快照：操作完成後的開始時間"
     DATETIME2(0) ended_at "快照：操作完成後的結束時間"
     NVARCHAR(200) reason "使用者輸入的原因，例如取消原因"
@@ -226,20 +234,23 @@ booking_log{
 - **時段不可重疊**：同一治療師的時段不可重疊（開設、修改時段時檢查）；同一客戶的預約也不可重疊，跨療程、跨治療師都算（約課、修改已預約時段時檢查）。已取消的時段不計。
 - **取消的時間限制**：時段開始後（含開始那一刻）不能取消，只能記完課或爽約；開始前不能記爽約；完課沒有時間限制。
 - **取消而不刪除**：員工撤掉沒人預約的空時段，也是改成 `canceled`（`canceled_by = employee`），不刪除資料，保留操作紀錄。`canceled_by` 記誰要取消，`booking_log` 記誰在系統上操作（例如客戶打電話請櫃台取消：`canceled_by = client`、操作者是櫃台員工）。
-- **離職**：已登記離職日（即使還沒到）的治療師不能再開新時段；員工作為操作者時，到離職日當天才失去權限。
+- **身份**：`position_id` 1 = 管理員、2 = 員工、3 = 客戶。客戶建檔時由 `usp_add_client` 固定寫入 3。
+- **離職**：已登記離職日（即使還沒到）的治療師不能再開新時段；離職日之前已開好的時段照常可約，離職日當天（含）之後的時段不能預約；員工作為操作者時，到離職日當天才失去權限。
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
 - **單堂價格**：不另外存欄位，以 `price / session_count` 在 view 中計算。
-- **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。
+- **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。之後退費，已完成的課仍照算業績。
+- **分院歸屬**：時段開設時記下所在分院（`booking.clinic_id`，取治療師當下所屬的分院；治療師不跨分院），分院業績依此計算，治療師之後轉調不會把過去的業績帶到新分院。
 - **續課率**：只有「未退費、且至少完成一堂課」的購買才算數；在這樣的購買中有 2 筆以上的客戶算續課。從開業累計到截止時間計算，可依員工（該員工至少上過一堂的購買）、依療程（同一療程買 2 次以上）篩選（見 `fn_rebuy_rate`）。
-- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照。
+- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、分院、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照。
+- **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次且退費後不能恢復，所以不另開 log 表，直接在 `client_purchased` 記 `purchased_operator`、`refund_operator`（與 `refund_at` 同時有值）。記的是在系統上操作的員工，不是銷售人員，不用來算業績。
 
 4. view / function設計
    - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。需要這些欄位的 view（例如 `vw_employee_performance_detail`）一律建在它上面，不自己重算，部署時它要先建。
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
    - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
-   - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、時段從 log 的快照 join（不是 booking 目前的值）。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢，前端比較相鄰兩筆即可顯示「療程 A → 療程 B」✅ 已完成
+   - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、分院、時段從 log 的快照 join（不是 booking 目前的值）。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢，前端比較相鄰兩筆即可顯示「療程 A → 療程 B」✅ 已完成
    - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
-   - `vw_employee_performance_detail`：業績明細，「一堂已完成（completed）的課一列」，建在 `vw_booking_detail` 上（`WHERE status = completed`），單堂價直接沿用，只多算抽成金額（`single_session_price` × 抽成比例）。view 裡不彙總；後端以 `WHERE`（治療師、分院、`started_at` 區間，前含後不含）篩選後，再依需要的維度 `GROUP BY`（例如各療程堂數、各治療師抽成合計）✅ 已完成
+   - `vw_employee_performance_detail`：業績明細，「一堂已完成（completed）的課一列」，建在 `vw_booking_detail` 上（`WHERE status = completed`），單堂價直接沿用，只多算抽成金額（`single_session_price` × 抽成比例）。view 裡不彙總；後端以 `WHERE`（治療師、分院（時段所在分院 `clinic_id`）、`started_at` 區間，前含後不含）篩選後，再依需要的維度 `GROUP BY`（例如各療程堂數、各治療師抽成合計）✅ 已完成
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
      1. fn_get_used_session_count: 某筆購買紀錄的已用堂數（booked、completed 扣堂；no_show、canceled 不扣），`vw_client_purchased` 以此計算剩餘堂數 ✅ 已完成
@@ -253,13 +264,14 @@ booking_log{
    3. usp_change_booking_purchase: 更換已預約時段的療程（購買紀錄），新購買紀錄須屬於同一客戶、未退費、還有堂數；不能換客戶，換人要取消後重新預約 ✅ 已完成
    - 修改後的值記在 `booking_log` 的快照欄位，舊值就是前一筆 log 的快照（`booking` 只保留新值）；修改原因用選填參數 `@reason` 記在 `booking_log.reason`
    - 預約用
-   1. usp_booking_client: 新增預約到可預約時段（檢查剩餘堂數、客戶時段重疊）✅ 已完成
+   1. usp_booking_client: 新增預約到可預約時段（檢查剩餘堂數、客戶時段重疊、治療師在該時段未離職）✅ 已完成
    2. usp_change_status: 完課/取消/爽約；取消也涵蓋撤掉沒人預約的空時段（原規劃的 usp_delete_booking 併入這裡）。客戶取消時，原時段改為 canceled，並以相同治療師與時間新開一個 pending 時段；員工取消則不重新開放。時段開始後不能取消、開始前不能記爽約 ✅ 已完成
    - 衝突檢查直接寫在各 SP 內，不另做 helper（原規劃的 usp_check_booking_conflict 取消）
    - 客戶與購買
-   1. usp_add_client: 新增客戶資料 
-   2. usp_purchase_course: 購買課程
-   3. usp_refund: 退費
+   1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話不與其他客戶重複）✅ 已完成
+   2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`）；檢查電話不與其他客戶重複，只有換到停業分院時才擋 ✅ 已完成
+   3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
+   4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約；已完成的課不擋）✅ 已完成
 ---
 ### 5. 專案架構圖
 #### 1. 不包含AWS

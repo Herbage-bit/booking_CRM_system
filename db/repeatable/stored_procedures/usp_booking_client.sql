@@ -19,6 +19,7 @@ AS
 	@started_at DATETIME2(0),
 	@ended_at DATETIME2(0),
 	@employee_id INT,
+	@clinic_id INT,
 	@owner_id INT,
 	@client_lock INT,
 	@refund_at DATETIME2(3),
@@ -38,14 +39,24 @@ AS
 	BEGIN TRY
 		BEGIN TRAN;
 		--- 時段檢查 ---
-		SELECT @status=status,@started_at=started_at,@ended_at=ended_at,@employee_id=employee_id
+		SELECT @status=status,@started_at=started_at,@ended_at=ended_at,@employee_id=employee_id,@clinic_id=clinic_id
 		FROM dbo.booking WITH(UPDLOCK)
 		WHERE booking_id = @booking_id;
 
 		IF @status IS NULL THROW 50101, N'該時段不存在', 1;
 		IF @status <> N'pending' THROW 50102, N'該時段已被預約或不開放', 1;
 		IF @started_at <= @now THROW 50103, N'該時段已過', 1;
-		
+
+		--- 治療師離職檢查 ---
+		-- 治療師登記離職後，離職日（含）之後的空時段不能再被預約；離職日之前的時段照常可約。
+		-- 時段在 transaction 開始前可能被改派治療師，所以用鎖住時段後讀到的 @employee_id 檢查。
+		IF EXISTS (
+			SELECT 1 FROM dbo.employee
+			WHERE employee_id = @employee_id
+			  AND resigned_on <= CAST(@started_at AS DATE)
+		)
+			THROW 50110, N'治療師在此時段已離職，不能預約', 1;
+
 		--- 購買紀錄檢查 ---
 		SELECT @owner_id = cp.client_id ,@refund_at = cp.refund_at,@session_count = tl.session_count
 		FROM dbo.client_purchased AS cp WITH (UPDLOCK)
@@ -86,13 +97,13 @@ AS
 				booked_at=@now
 			WHERE booking_id = @booking_id;
 
-		--- 操作紀錄（快照：操作完成後的購買紀錄、治療師、時段）---
+		--- 操作紀錄（快照：操作完成後的購買紀錄、治療師、分院、時段）---
 		INSERT INTO dbo.booking_log
 			(booking_id, action, from_status, to_status, actor_type, operator, acted_at,
-			 purchased_id, employee_id, started_at, ended_at)
+			 purchased_id, employee_id, clinic_id, started_at, ended_at)
 		VALUES
 			(@booking_id, N'book', @status, N'booked', N'employee', @operator, @now,
-			 @purchased_id, @employee_id, @started_at, @ended_at);
+			 @purchased_id, @employee_id, @clinic_id, @started_at, @ended_at);
 
 		COMMIT;
 	END TRY

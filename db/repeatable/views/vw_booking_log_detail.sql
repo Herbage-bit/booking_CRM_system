@@ -2,7 +2,7 @@ USE booking_sys;
 GO
 
 -- 預約操作歷程，一筆 log 一列。
---   療程、治療師、客戶、時段都從這筆 log 的快照 join（操作完成當下的值），
+--   療程、治療師、分院、客戶、時段都從這筆 log 的快照 join（操作完成當下的值），
 --   不是 booking 目前的值，所以換過療程或治療師之後，舊的紀錄仍然顯示當時的內容。
 --   「這次改了什麼」由前端比較同一預約的前一筆 log。
 --   操作人員與客戶用 LEFT JOIN：actor_type 為 client / system 時沒有 operator，
@@ -23,6 +23,8 @@ SELECT
 	bl.acted_at,
 	bl.employee_id,
 	e.employee_name,
+	bl.clinic_id,
+	ck.clinic_name,
 	bl.started_at,
 	bl.ended_at,
 	bl.purchased_id,
@@ -34,6 +36,7 @@ SELECT
 	bl.note
 FROM dbo.booking_log AS bl
 JOIN dbo.employee AS e ON e.employee_id = bl.employee_id
+JOIN dbo.clinic AS ck ON ck.clinic_id = bl.clinic_id
 LEFT JOIN dbo.employee AS oe ON oe.employee_id = bl.operator
 LEFT JOIN dbo.client_purchased AS cp ON cp.purchased_id = bl.purchased_id
 LEFT JOIN dbo.client AS c ON c.client_id = cp.client_id
