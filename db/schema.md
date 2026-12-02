@@ -145,6 +145,13 @@ stateDiagram-v2
 
 - **堂數**：某筆購買紀錄已使用的堂數 = 狀態為 `booked` + `completed` 的 booking 筆數；`canceled`、`no_show` 不扣堂（定義在 `fn_get_used_session_count`）。剩餘堂數 = `therapy_list.session_count` − 已使用（見 `vw_client_purchased.remaining_count`）。
 - **價格**：`price` 是整個療程的總價，單堂價 = `price / session_count`（見 `vw_booking_detail.single_session_price`）。抽成比例 `commission_rate` 刻意只存到小數點後兩位（整數百分比，例如 0.50）。已上架的品項不改價，要調整就設定 `retired_on` 停售，再新增一筆。
+- **業績**：只有 `completed` 的課認列業績，以 `started_at` 歸屬日期；抽成 = `vw_booking_detail.single_session_price`（已四捨五入到小數兩位）× `commission_rate`，結果再四捨五入到小數兩位（見 `vw_employee_performance_detail`）。
+- **續課率**：截止時間（不含）前，有 2 筆以上「有效購買」的客戶數 ÷ 有 1 筆以上「有效購買」的客戶數 × 100，取小數兩位；沒有任何客戶時為 NULL（定義在 `fn_rebuy_rate`）。有效購買 = 截止前購買、`refund_at` 為 NULL，且截止前至少完成（`completed`、`completed_at` 早於截止時間）一堂課。從沒上過課的購買不算數，只買不上課不算回來上課。
+  - **依員工**（`@employee_id`）：該員工在這筆購買中至少完成過一堂，這筆購買就算該員工的；客戶要有 2 筆以上算該員工的購買才算續課。一筆療程由多位員工上課時，會同時算給每一位，所以各員工的客戶數加總可能大於整體。
+  - **依療程**（`@therapy_list_id`）：只計算這個療程的購買，同一療程買 2 次以上才算續課；換買其他療程不算。不是「第一次買這個療程的客戶之後有沒有回來」。
+  - 兩個條件可以同時使用；都傳 NULL 就是整體。
+  - 退費以**目前**的 `refund_at` 判斷：之後才退費的購買，查過去期間時也會被排除，所以同一段期間的續課率可能隨之後的退費而改變。
+  - 是從開業累計到截止時間的比例，不是期間內的比例。
 - **退費**：`refund_at` 有值就視為已退費，不可再約課。
 - **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；但作為操作者時，到 `resigned_on` 當天才失去權限。兩者刻意不同。
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
@@ -192,13 +199,15 @@ stateDiagram-v2
 | 物件 | 用途 | 狀態 |
 |---|---|---|
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
+| `fn_rebuy_rate` | 續課率：截止時間前的客戶數（`client_count`）、續課客戶數（`client_rebuy_count`）與續課率（`rebuy_rate`，%），回傳一列。參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`，後兩個傳 NULL 表示不篩選；參數都在彙總前套用，所以用 function 而不是 view。T-SQL 的 function 參數即使有預設值也不能省略，要傳 NULL 或 `DEFAULT`：`SELECT * FROM dbo.fn_rebuy_rate(@before, NULL, NULL)`。列出每位員工：`FROM dbo.employee AS e CROSS APPLY dbo.fn_rebuy_rate(@before, e.employee_id, NULL)` | 已完成 |
 | `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
 | `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
 | `usp_booking_client` | 客戶預約時段（book），含堂數與客戶時段重疊檢查 | 已完成 |
 | `usp_reschedule_booking` | 修改時段的時間與治療師（update），含治療師與客戶時段重疊檢查 | 已完成 |
 | `usp_change_booking_purchase` | 更換已預約時段的療程（update），含堂數檢查 | 已完成 |
-| `vw_booking_detail` | 預約明細，join 治療師、客戶、分院、療程 | 已完成 |
+| `vw_booking_detail` | 預約明細，join 治療師、客戶、分院、療程；療程總價（`total_session_price`）與單堂價（`single_session_price`）只在這裡計算，其他 view 要用就建在它上面 | 已完成 |
+| `vw_employee_performance_detail` | 業績明細，一堂已完成（`completed`）的課一列。建在 `vw_booking_detail` 上，沿用其 `single_session_price`，只多算抽成金額（`single_session_price` × `commission_rate`）；部署時 `vw_booking_detail` 要先建。不在 view 裡彙總：後端以 `WHERE employee_id = ? AND started_at >= ? AND started_at < ?` 篩選後自行 `GROUP BY` | 已完成 |
 | `usp_change_status` | 取消、報到完課、爽約（cancel / complete / no_show）；取消也涵蓋撤掉空時段 | 已完成 |
 
 `usp_change_status` 允許的狀態變更：

@@ -230,18 +230,21 @@ booking_log{
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
 - **單堂價格**：不另外存欄位，以 `price / session_count` 在 view 中計算。
 - **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。
+- **續課率**：只有「未退費、且至少完成一堂課」的購買才算數；在這樣的購買中有 2 筆以上的客戶算續課。從開業累計到截止時間計算，可依員工（該員工至少上過一堂的購買）、依療程（同一療程買 2 次以上）篩選（見 `fn_rebuy_rate`）。
 - **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照。
 
 4. view / function設計
-   - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。
+   - 底層 view：`vw_booking_detail`，將 `booking`、`client_purchased`、`therapy_list`、`client`、`employee`、`clinic` 合併成「一筆預約一列」，單堂價格與抽成等計算欄位只在這裡定義一次。需要這些欄位的 view（例如 `vw_employee_performance_detail`）一律建在它上面，不自己重算，部署時它要先建。
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
    - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
    - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、時段從 log 的快照 join（不是 booking 目前的值）。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢，前端比較相鄰兩筆即可顯示「療程 A → 療程 B」✅ 已完成
    - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
+   - `vw_employee_performance_detail`：業績明細，「一堂已完成（completed）的課一列」，建在 `vw_booking_detail` 上（`WHERE status = completed`），單堂價直接沿用，只多算抽成金額（`single_session_price` × 抽成比例）。view 裡不彙總；後端以 `WHERE`（治療師、分院、`started_at` 區間，前含後不含）篩選後，再依需要的維度 `GROUP BY`（例如各療程堂數、各治療師抽成合計）✅ 已完成
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
      1. fn_get_used_session_count: 某筆購買紀錄的已用堂數（booked、completed 扣堂；no_show、canceled 不扣），`vw_client_purchased` 以此計算剩餘堂數 ✅ 已完成
-     2. fn_get_employee_performance: 查員工業績
+     2. ~~fn_get_employee_performance~~：員工業績的參數只用來篩選，改用 `vw_employee_performance_detail`。日後若有彙總方式固定、且需以任意日期區間在 DB 內彙總的報表（例如每月薪資抽成結算），再以此 view 為基礎新增 function
+     3. fn_rebuy_rate: 續課率，參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`（後兩個傳 NULL 表示不篩選，呼叫時不能省略）。有效購買 = 截止前購買、未退費、且截止前至少完成一堂課；續課率 = 有 2 筆以上有效購買的客戶數 ÷ 有 1 筆以上的客戶數 × 100。依員工：該員工至少上過一堂的購買才算（多位員工上同一筆療程時都會算到，各員工加總可能大於整體）；依療程：同一療程買 2 次以上才算續課。用 `EXISTS` 檢查完課，不 join `booking`（join 會讓列數變成完成堂數，只買一次但上多堂的客戶會被誤算為回購）。截止時間必須在彙總前套用，所以用 function ✅ 已完成
 5. Stored procedure設計
    - 錯誤代碼見 `db/error_codes.md`
    - 員工用:

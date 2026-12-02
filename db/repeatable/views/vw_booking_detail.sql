@@ -3,6 +3,8 @@ GO
 
 -- 一筆預約一列。不要 join booking_log（一筆預約有多筆 log，會讓列數倍增，堂數、業績都會算錯）；
 -- 操作歷程另外查 booking_log。
+-- 單堂價等計算欄位只在這裡定義；vw_employee_performance_detail 建在這支 view 上，
+-- 所以部署時這支要先建（views 資料夾依檔名順序執行即可）。
 CREATE OR ALTER VIEW dbo.vw_booking_detail
 AS
 SELECT 
@@ -18,6 +20,7 @@ c.clinic_visit   AS client_clinic_id,
 cc.clinic_name AS client_clinic_name,
 cp.purchased_list_id,
 tl.list_name,
+tl.price AS total_session_price,
 CAST(tl.price/tl.session_count AS DECIMAL(10,2)) AS single_session_price,
 tl.session_count,
 b.started_at,
