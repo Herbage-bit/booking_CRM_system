@@ -231,6 +231,12 @@ stateDiagram-v2
 | `usp_purchase_course` | 購買療程，操作者記在 `purchased_operator`；檢查操作者在職、療程存在且未停售、客戶存在，`@purchased_id` 回傳新編號 | 已完成 |
 | `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約（鎖住購買紀錄後才檢查） | 已完成 |
 | `usp_update_client` | 修改客戶資料（姓名、電話、性別、生日、初診日、分院），整筆覆蓋；不改 `position_id`、`line_id`。檢查電話不與其他客戶重複；只有換到停業分院時才擋 | 已完成 |
+| `vw_client_details` | 客戶列表與搜尋，一位客戶一列，含所屬分院名稱。不輸出 `line_id` 原始值，只輸出 `is_line_bound`（BIT，是否已綁定 LINE） | 已完成 |
+| `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |
+| `vw_therapy_list_details` | 療程清單，一個品項一列（含已停售）。買課時由後端篩 `retired_on IS NULL`；單堂價不在這裡算 | 已完成 |
+| `vw_clinic_details` | 分院清單，一家分院一列（含已停業）。客戶建檔時由後端篩 `closed_on IS NULL` | 已完成 |
+
+基本資料 view（`vw_*_details`）：base table 不開放讀取，下拉選單與列表一律讀 view。欄位逐一列出、不用 `SELECT *`：view 的欄位在建立時就固定，table 新增欄位不會自動出現；刪除或改名欄位時，重跑 view 會直接報錯，部署時就能發現。table 新增欄位時，要判斷是否加進對應的 view（例如 `line_id`、`password_hash` 刻意不放）。
 
 `usp_change_status` 允許的狀態變更：
 

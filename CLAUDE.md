@@ -13,6 +13,8 @@
 - `db/migration/V###_<說明>.sql`：表格、欄位、constraint、索引的變更，依版號順序執行。已套用的 migration 不要改，要調整就新增下一版。
 - `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`、`db/repeatable/functions/fn_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。部署順序：functions → views → stored_procedures（view 會引用 function）。
 - function 一律用 inline table-valued function，不加 `WITH SCHEMABINDING`；只放 SP 與報表共用的規則。只是篩選條件的查詢用 view，由後端組 WHERE。
+- `db/seed/seed_mock_data.sql`：開發用 mock data，只能在空資料庫執行；`db/seed/reset_mock_data.sql` 清空資料（只限本機）。schema 或 SP 參數改了，要確認 seed 還跑得過。
+- 用 sqlcmd 執行一律加 `-I -f 65001`：`-I` 讓 `QUOTED_IDENTIFIER` 為 ON（`client` 有 filtered index，寫入時必須 ON，建立 view / SP 時也會記住這個設定）；`-f 65001` 以 UTF-8 讀檔，否則中文註解會被當成 cp950 讀錯。
 
 ### 改 schema 時
 
@@ -20,7 +22,8 @@
 2. 新增欄位和引用它的 constraint 要分在不同的 `GO` 批次。
 3. 加 constraint 前，先回填舊資料，讓舊資料符合新規則。
 4. 新的表格與欄位要寫 `MS_Description`；已存在就 update，否則 add（參考 V004 的寫法）。
-5. 同步更新文件（**表格、欄位、constraint、view、SP、function 有任何變動都要做**，不能只改 SQL）：
+5. 新增欄位時，判斷要不要加進對應的基本資料 view（`vw_*_details`）。view 欄位逐一列出、不用 `SELECT *`；敏感欄位（例如 `password_hash`、`line_id`）不放。
+6. 同步更新文件（**表格、欄位、constraint、view、SP、function 有任何變動都要做**，不能只改 SQL）：
    - `db/schema.md`
    - `blueprint_revised.md` 的「4. 資料庫設計」：ER 圖欄位與型態、設計說明、view / function / SP 清單
    - 有新的錯誤代碼就更新 `db/error_codes.md`
