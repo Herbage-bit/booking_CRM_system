@@ -1,12 +1,16 @@
 USE booking_sys;
 GO
 
+-- 取消、完課、爽約。
+--   客戶取消（@canceled_by = client）：同一列改回 pending，清掉 purchased_id、booked_at，時段重新開放；
+--     log 記 cancel、booked → pending，purchased_id 例外記「被取消的購買紀錄」（不是操作後的 NULL）。
+--   員工取消（@canceled_by = employee）：改為 canceled，不重新開放；已預約的時段保留 purchased_id。
+--   取消時間、誰取消一律查 booking_log（booking 不記，V010 移除 canceled_at / canceled_by）。
 CREATE OR ALTER PROCEDURE dbo.usp_change_status
 	@booking_id BIGINT,
 	@operator INT,
 	@status NVARCHAR(20),
-	@canceled_by NVARCHAR(10) = NULL,
-	@new_booking_id BIGINT = NULL OUTPUT,
+	@canceled_by NVARCHAR(10) = NULL,  -- 取消時必填：client 客戶取消 / employee 員工取消（誰要取消，不是誰操作）
 	@reason NVARCHAR(200) = NULL  -- 選填：取消、爽約等原因，記在 booking_log.reason
 
 
@@ -60,41 +64,28 @@ AS
 		THROW 50408, N'時間還沒到，不能算是爽約', 1;
 	
 
-	--- 取消處理(患者) ---
+	--- 取消處理(客戶)：同一列改回 pending，時段重新開放 ---
 	IF @status = N'canceled' AND @canceled_by = N'client' AND @origin_status = N'booked'
 	BEGIN
 		UPDATE dbo.booking
-		SET status = @status,
-		canceled_at = @now,
-		canceled_by = @canceled_by
+		SET status = N'pending',
+			purchased_id = NULL,
+			booked_at = NULL
 		WHERE booking_id = @booking_id;
 
-		--- 患者取消後，創建新的預約（先建立，取消紀錄才能寫上新時段的編號）---
-		INSERT dbo.booking (employee_id,clinic_id,started_at,ended_at,status,created_at)
-		VALUES (@employee_id,@clinic_id,@started_at,@ended_at,N'pending',@now);
-		SET @new_booking_id = SCOPE_IDENTITY();
-
-		--- 寫進紀錄裡（快照：取消後原列保留購買紀錄；新時段沒有購買紀錄，分院與原時段相同）---
+		--- 快照例外：purchased_id 記被取消的購買紀錄（操作後是 NULL），查客戶的取消紀錄才找得到 ---
 		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note,
 			purchased_id,employee_id,clinic_id,started_at,ended_at,reason)
-		VALUES (@booking_id,N'cancel',@origin_status,@status,N'employee',@operator,@now,
-		CONCAT(N'客戶取消；同時段已重新開放為 booking ', @new_booking_id),
+		VALUES (@booking_id,N'cancel',@origin_status,N'pending',N'employee',@operator,@now,
+			N'客戶取消，時段重新開放',
 			@purchased_id,@employee_id,@clinic_id,@started_at,@ended_at,@reason);
-
-		INSERT dbo.booking_log (booking_id,action,to_status,actor_type,operator,acted_at,note,
-			purchased_id,employee_id,clinic_id,started_at,ended_at)
-		VALUES (@new_booking_id,N'create',N'pending',N'employee',@operator,@now,
-		CONCAT(N'booking ', @booking_id, N' 客戶取消後重新開放'),
-			NULL,@employee_id,@clinic_id,@started_at,@ended_at);
-
 	END;
 	--- 取消處理(員工) ---
 	ELSE IF @status = N'canceled' AND @canceled_by = N'employee' AND @origin_status IN (N'pending',N'booked')
 	BEGIN
+		-- 已預約的時段保留 purchased_id、booked_at（看得出取消的是誰的預約）；canceled 不扣堂
 		UPDATE dbo.booking
-		SET status = @status,
-		canceled_at = @now,
-		canceled_by = @canceled_by
+		SET status = @status
 		WHERE booking_id = @booking_id;
 
 		INSERT dbo.booking_log(booking_id,action,from_status,to_status,actor_type,operator,acted_at,note,

@@ -4,7 +4,7 @@ import { Empty, Spin, Tag, Timeline, Typography } from 'antd'
 import { useBookingLogs } from '../api/queries'
 import type { BookingLog } from '../api/types'
 import { STATUS_LABEL } from '../lib/bookingRules'
-import dayjs from '../lib/dayjs'
+import dayjs, { formatRange } from '../lib/dayjs'
 
 const ACTION_LABEL: Record<BookingLog['action'], string> = {
   create: '開設時段',
@@ -24,10 +24,14 @@ const ACTION_COLOR: Record<BookingLog['action'], string> = {
   no_show: 'orange',
 }
 
-const slot = (l: BookingLog) => `${dayjs(l.started_at).format('MM/DD (dd) HH:mm')}–${dayjs(l.ended_at).format('HH:mm')}`
+const slot = (l: BookingLog) => formatRange(l.started_at, l.ended_at, 'MM/DD (dd)')
 
 function changes(log: BookingLog, prev: BookingLog | undefined): string[] {
   if (log.action === 'book') return [`客戶 ${log.client_name}・${log.list_name}`]
+  // 取消已預約的時段：這筆 log 的購買紀錄就是被取消的那筆（客戶取消時是快照的例外）
+  if (log.action === 'cancel' && log.client_name) {
+    return [`${log.canceled_by === 'client' ? '客戶取消' : '治療師取消'}：${log.client_name}・${log.list_name}`]
+  }
   if (!prev) return [`${log.employee_name}・${slot(log)}`]
   const result: string[] = []
   if (prev.employee_id !== log.employee_id) result.push(`治療師 ${prev.employee_name} → ${log.employee_name}`)

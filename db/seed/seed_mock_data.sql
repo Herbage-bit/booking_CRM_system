@@ -15,7 +15,7 @@ GO
 	- 基本資料（分院、身份、員工、療程、客戶）直接 INSERT，並指定編號，方便開發時引用：
 	    position 1 管理員 / 2 員工 / 3 客戶；employee_id 1 = 管理員 Admin，2–11 = 治療師
 	- 過去的購買與預約直接 INSERT：SP 一律用 SYSDATETIME()，無法寫入過去的時段。
-	  booking_log 比照各 SP 的寫法（create → book → complete / no_show / cancel，客戶取消時重新開放同一時段）。
+	  booking_log 比照各 SP 的寫法（create → book → complete / no_show / cancel；客戶取消時同一列回到 pending）。
 	  這是 seed 專用的例外，應用程式寫入 booking 仍然只能透過 SP。
 	- 今天之後的預約、新客戶購課、取消、改期一律呼叫 SP。
 	- 全部包在一個 transaction 裡，任何一步失敗就全部 rollback。
@@ -27,9 +27,10 @@ GO
 	- 分院：台北、台中、台南，以及已停業的高雄（測試 closed_on 篩選）
 	- 治療師：blueprint 的 9 位，加上已離職的 Leo（台中，20 天前離職，只有離職前的歷史）
 	- 療程：徒手治療、高階儀器、徒手治療五堂，以及已停售的「徒手治療五堂（舊價）」（停售前有人買過）
-	- 客戶 30 位：1–27 有歷史紀錄，其中約 2/3 今天回購（SP）並約好未來的課；28–30 是今天才建檔、今天購課的新客戶
+	- 客戶 31 位：1–27 有歷史紀錄，其中約 2/3 今天回購（SP）並約好未來的課；28–30 是今天才建檔、今天購課的新客戶；
+	  31 是客戶 1 到另一間分院重新建檔（同姓名、同電話，不同 client_id 與分院；客戶資料依分院隔離，見 V011）
 	  每 3 位有 1 位綁定 LINE；每 7 位有 1 位沒留電話
-	- 預約狀態：大多完課，約 6% 爽約、6% 客戶取消（同時段重新開放）、3% 治療師取消
+	- 預約狀態：大多完課，約 6% 爽約、6% 客戶取消（時段回到 pending，沒人再約）、3% 治療師取消
 	- 退費 2 筆（客戶 13、22，五堂課上完 2 堂後退費）
 	- 未來 2 週每位在職治療師約 1/3 的時段開放預約；另有客戶取消、治療師撤時段、改期各幾筆（走 SP）
 */
@@ -154,7 +155,7 @@ DECLARE
 	@start DATETIME2(0), @end DATETIME2(0),
 	@created DATETIME2(3), @booked DATETIME2(3), @ref DATETIME2(3), @final_at DATETIME2(3),
 	@h INT, @status NVARCHAR(20), @canceled_by NVARCHAR(10), @reason NVARCHAR(200), @note NVARCHAR(200),
-	@booking_id BIGINT, @new_booking_id BIGINT, @last_end DATETIME2(0), @refund_at DATETIME2(3),
+	@booking_id BIGINT, @last_end DATETIME2(0), @refund_at DATETIME2(3),
 	@is_current BIT;
 
 WHILE @c <= 27
@@ -309,15 +310,17 @@ BEGIN
 					WHEN @canceled_by = N'client'   THEN CHOOSE(@h % 3 + 1, N'臨時加班', N'身體不適', N'家中有事')
 					WHEN @canceled_by = N'employee' THEN N'治療師請假' END;
 
+				-- 客戶取消（比照 usp_change_status）：同一列回到 pending，清掉購買紀錄與預約時間
 				INSERT dbo.booking
 					(purchased_id, employee_id, clinic_id, started_at, ended_at, status,
-					 created_at, booked_at, completed_at, canceled_at, canceled_by)
+					 created_at, booked_at, completed_at)
 				VALUES
-					(@purchased_id, @emp, @clinic, @start, @end, @status,
-					 @created, @booked,
-					 CASE WHEN @status = N'completed' THEN @final_at END,
-					 CASE WHEN @status = N'canceled' THEN @final_at END,
-					 @canceled_by);
+					(CASE WHEN @canceled_by = N'client' THEN NULL ELSE @purchased_id END,
+					 @emp, @clinic, @start, @end,
+					 CASE WHEN @canceled_by = N'client' THEN N'pending' ELSE @status END,
+					 @created,
+					 CASE WHEN @canceled_by = N'client' THEN NULL ELSE @booked END,
+					 CASE WHEN @status = N'completed' THEN @final_at END);
 				SET @booking_id = SCOPE_IDENTITY();
 
 				INSERT dbo.booking_log
@@ -329,26 +332,9 @@ BEGIN
 					(@booking_id, N'book', N'pending', N'booked', N'employee', @emp, @booked,
 					 @purchased_id, @emp, @clinic, @start, @end);
 
-				SET @note = NULL;
-				IF @canceled_by = N'client'
-				BEGIN
-					-- 比照 usp_change_status：客戶取消時，以相同治療師與時間重新開放一個時段
-					INSERT dbo.booking (employee_id, clinic_id, started_at, ended_at, status, created_at)
-					VALUES (@emp, @clinic, @start, @end, N'pending', @final_at);
-					SET @new_booking_id = SCOPE_IDENTITY();
-
-					INSERT dbo.booking_log
-						(booking_id, action, to_status, actor_type, operator, acted_at, note,
-						 purchased_id, employee_id, clinic_id, started_at, ended_at)
-					VALUES
-						(@new_booking_id, N'create', N'pending', N'employee', @emp, @final_at,
-						 CONCAT(N'booking ', @booking_id, N' 客戶取消後重新開放'),
-						 NULL, @emp, @clinic, @start, @end);
-
-					SET @note = CONCAT(N'客戶取消；同時段已重新開放為 booking ', @new_booking_id);
-				END
-				ELSE IF @canceled_by = N'employee'
-					SET @note = N'員工取消已預約的時段，不重新開放';
+				SET @note = CASE @canceled_by
+					WHEN N'client'   THEN N'客戶取消，時段重新開放'
+					WHEN N'employee' THEN N'員工取消已預約的時段，不重新開放' END;
 
 				IF @status <> N'booked'
 					INSERT dbo.booking_log
@@ -357,7 +343,9 @@ BEGIN
 					VALUES
 						(@booking_id,
 						 CASE @status WHEN N'completed' THEN N'complete' WHEN N'no_show' THEN N'no_show' ELSE N'cancel' END,
-						 N'booked', @status, N'employee', @emp, @final_at,
+						 N'booked',
+						 CASE WHEN @canceled_by = N'client' THEN N'pending' ELSE @status END,
+						 N'employee', @emp, @final_at,
 						 @purchased_id, @emp, @clinic, @start, @end, @reason, @note);
 
 				IF @status IN (N'booked', N'completed') SET @used += 1;
@@ -487,9 +475,44 @@ BEGIN
 END;
 
 -- =====================================================================
+-- 4-1. 同一個人到另一間分院（SP）：客戶 1 在下一間營業中的分院重新建檔、購課、約課。
+--      電話只在同一分院內不可重複，所以同一支電話可以再建一筆。
+-- =====================================================================
+DECLARE @dup_name NVARCHAR(20), @dup_phone NVARCHAR(20), @dup_sex NVARCHAR(10), @dup_birth DATE,
+	@dup_clinic INT, @dup_client INT;
+
+SELECT @dup_name = client_name, @dup_phone = phone, @dup_sex = sex, @dup_birth = birth_on, @clinic = clinic_visit
+FROM dbo.client WHERE client_id = 1;
+
+SELECT TOP (1) @dup_clinic = clinic_id
+FROM dbo.clinic
+WHERE closed_on IS NULL AND clinic_id <> @clinic
+ORDER BY clinic_id;
+
+EXEC dbo.usp_add_client
+	@client_name = @dup_name, @clinic_visit = @dup_clinic, @phone = @dup_phone,
+	@sex = @dup_sex, @birth_on = @dup_birth,
+	@client_id = @dup_client OUTPUT;
+
+EXEC dbo.usp_purchase_course
+	@client_id = @dup_client, @purchased_list_id = 1, @operator = @admin,
+	@purchased_id = @purchased_id OUTPUT;
+
+SET @booking_id = NULL;
+SELECT TOP (1) @booking_id = booking_id
+FROM dbo.booking
+WHERE status = N'pending' AND clinic_id = @dup_clinic AND started_at >= DATEADD(DAY, 2, CAST(@today AS DATETIME2(0)))
+ORDER BY started_at, booking_id;
+
+IF @booking_id IS NOT NULL
+	EXEC dbo.usp_booking_client
+		@operator = @admin, @booking_id = @booking_id,
+		@client_id = @dup_client, @purchased_id = @purchased_id;
+
+-- =====================================================================
 -- 5. 其他操作（SP），讓操作歷程畫面有資料
 -- =====================================================================
--- 5-1. 客戶取消 2 筆未來的預約（同時段會重新開放）
+-- 5-1. 客戶取消 2 筆未來的預約（同一列回到 pending）
 SET @j = 1;
 WHILE @j <= 2
 BEGIN

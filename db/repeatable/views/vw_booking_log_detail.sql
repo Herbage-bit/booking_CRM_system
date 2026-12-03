@@ -7,6 +7,9 @@ GO
 --   「這次改了什麼」由前端比較同一預約的前一筆 log。
 --   操作人員與客戶用 LEFT JOIN：actor_type 為 client / system 時沒有 operator，
 --   pending 時段沒有購買紀錄。
+--   canceled_by：誰要取消（cancel 才有值）。客戶取消時段會重新開放（→ pending），員工取消不會（→ canceled）。
+--     客戶取消那筆 log 的 purchased_id 是被取消的購買紀錄（快照的例外），client_name 等就是取消的客戶。
+--     V010 之前的客戶取消 to_status 也是 canceled，這裡會算成 employee，要看 note（「客戶取消；…」）。
 -- 後端查詢：WHERE booking_id = ? ORDER BY acted_at, log_id
 --   （篩選在後端做，不要把整張 log 傳到前端；同一個 transaction 內的 log acted_at 可能相同，所以要加 log_id 固定順序）
 CREATE OR ALTER VIEW dbo.vw_booking_log_detail
@@ -17,6 +20,9 @@ SELECT
 	bl.action,
 	bl.from_status,
 	bl.to_status,
+	CASE WHEN bl.action = N'cancel'
+		THEN CASE bl.to_status WHEN N'pending' THEN N'client' ELSE N'employee' END
+	END AS canceled_by,
 	bl.actor_type,
 	bl.operator,
 	oe.employee_name AS operator_name,

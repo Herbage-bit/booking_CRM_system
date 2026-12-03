@@ -28,6 +28,9 @@ export interface Booking {
   clinic_name: string
   client_id: number | null
   client_name: string | null
+  /** 客戶所屬分院；客戶只能在這間分院上課 */
+  client_clinic_id: number | null
+  client_clinic_name: string | null
   purchased_id: number | null
   purchased_list_id: number | null
   list_name: string | null
@@ -37,8 +40,6 @@ export interface Booking {
   created_at: string
   booked_at: string | null
   completed_at: string | null
-  canceled_at: string | null
-  canceled_by: 'client' | 'employee' | null
 }
 
 export interface BookingLog {
@@ -47,6 +48,8 @@ export interface BookingLog {
   action: 'create' | 'book' | 'update' | 'cancel' | 'complete' | 'no_show'
   from_status: BookingStatus | null
   to_status: BookingStatus
+  /** 誰要取消（cancel 才有值）：客戶取消時段回到 pending，員工取消改為 canceled */
+  canceled_by: 'client' | 'employee' | null
   actor_type: 'employee' | 'client' | 'system'
   operator: number | null
   operator_name: string | null

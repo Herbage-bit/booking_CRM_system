@@ -6,7 +6,7 @@ import { errorMessage } from '../api/client'
 import { useReschedule } from '../api/queries'
 import type { Booking, Employee } from '../api/types'
 import dayjs, { formatRange, toApi } from '../lib/dayjs'
-import { DURATION_OPTIONS, minutesOf, START_TIME_OPTIONS } from './timeOptions'
+import { DURATION_OPTIONS, endsByCloseRule, minutesOf, START_TIME_OPTIONS } from './timeOptions'
 
 interface Props {
   open: boolean
@@ -56,9 +56,12 @@ export default function RescheduleModal({ open, booking, therapists, onClose }: 
     }
   }
 
-  // 依分院分組；改派到其他分院的治療師，時段的分院會跟著改（由 SP 決定）
+  // 已預約：客戶只能在所屬分院上課，只列那間分院的治療師（SP 也會擋，50212）。
+  // 空時段：可以改派到任何分院，依分院分組；時段的分院會跟著新治療師改（由 SP 決定）
+  const clientClinicId = booking.status === 'booked' ? booking.client_clinic_id : null
+  const candidates = clientClinicId === null ? therapists : therapists.filter((t) => t.clinic_id === clientClinicId)
   const groups = new Map<string, { value: number; label: string }[]>()
-  for (const t of therapists) {
+  for (const t of candidates) {
     const list = groups.get(t.clinic_name) ?? []
     list.push({ value: t.employee_id, label: t.employee_name })
     groups.set(t.clinic_name, list)
@@ -83,7 +86,12 @@ export default function RescheduleModal({ open, booking, therapists, onClose }: 
         {booking.client_name && `・客戶 ${booking.client_name}`}
       </Typography.Paragraph>
       <Form form={form} layout="vertical" requiredMark={false} initialValues={initialValues}>
-        <Form.Item name="employee_id" label="治療師" rules={[{ required: true }]}>
+        <Form.Item
+          name="employee_id"
+          label="治療師"
+          rules={[{ required: true }]}
+          extra={clientClinicId !== null ? `已預約的時段只能改給客戶所屬分院（${booking.client_clinic_name}）的治療師` : undefined}
+        >
           <Select options={[...groups].map(([label, options]) => ({ label, options }))} />
         </Form.Item>
         <Form.Item label="時間" style={{ marginBottom: 0 }}>
@@ -94,7 +102,7 @@ export default function RescheduleModal({ open, booking, therapists, onClose }: 
             <Form.Item name="start_time" rules={[{ required: true }]} style={{ flex: 1 }}>
               <Select options={START_TIME_OPTIONS} showSearch />
             </Form.Item>
-            <Form.Item name="duration" style={{ flex: 1 }}>
+            <Form.Item name="duration" dependencies={['start_time']} rules={[endsByCloseRule('start_time')]} style={{ flex: 1 }}>
               <Select options={durationOptions} />
             </Form.Item>
           </div>

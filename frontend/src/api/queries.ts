@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { BatchResult, Booking, BookingLog, Client, Clinic, Employee, Purchase, SlotInput } from './types'
+import type { BatchResult, Booking, BookingLog, BookingStatus, Client, Clinic, Employee, Purchase, SlotInput } from './types'
 
 export const POSITION_THERAPIST = 2
 
@@ -27,6 +27,7 @@ export interface BookingFilter {
   to: string
   clinic_id?: number
   employee_id?: number
+  status?: BookingStatus[]
 }
 
 export function useBookings(filter: BookingFilter) {
@@ -53,10 +54,11 @@ export function useBookingLogs(bookingId: number | null) {
   })
 }
 
-export function useClientSearch(q: string) {
+/** 只查這間分院的客戶：客戶資料依分院隔離，只能約所屬分院的時段 */
+export function useClientSearch(q: string, clinicId: number) {
   return useQuery({
-    queryKey: ['clients', q],
-    queryFn: () => api<Client[]>('/clients', { query: { q, limit: 20 } }),
+    queryKey: ['clients', clinicId, q],
+    queryFn: () => api<Client[]>('/clients', { query: { q, clinic_id: clinicId, limit: 20 } }),
     placeholderData: (previous) => previous,
   })
 }
@@ -133,7 +135,7 @@ export function useChangeStatus(bookingId: number) {
   const invalidate = useInvalidateBookings()
   return useMutation({
     mutationFn: (body: ChangeStatusInput) =>
-      api<{ booking: Booking; new_booking_id: number | null }>(`/bookings/${bookingId}/status`, {
+      api<{ booking: Booking }>(`/bookings/${bookingId}/status`, {
         method: 'POST',
         body,
       }),

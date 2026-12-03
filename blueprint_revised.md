@@ -38,7 +38,7 @@ flowchart TD
     C --> D["客戶預約已開設的時段<br/>usp_booking_client"]
     D --> F{"客戶到院?"}
     F -->|"到院"| G["報到 → 治療師填寫治療紀錄 → 完課"]
-    F -->|"取消"| H["堂數回補；客戶取消時重新開放同一時段"]
+    F -->|"取消"| H["堂數回補；客戶取消時同一時段回到可預約"]
     G --> K["扣 1 堂"]
     K --> L["業績與抽成列入報表"]
 ```
@@ -115,7 +115,7 @@ GitHub Actions 透過 OIDC 取得 AWS 短期憑證（不在 GitHub 存放 AWS �
 - 實作：`db/seed/seed_mock_data.sql`（重灌前先跑 `db/seed/reset_mock_data.sql`）✅ 已完成
   - 日期相對於執行當天：過去約 4 個月的購買與預約歷史，加上未來 3 週的預約與空時段。
   - 過去的資料直接 INSERT（SP 一律用現在時間，無法寫入過去的時段），`booking_log` 比照 SP 的寫法；今天之後的購課、開時段、約課、取消、改期都呼叫 SP。
-  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 30 位（部分綁定 LINE、部分沒留電話）、退費 2 筆、爽約與取消（客戶取消、治療師取消）。
+  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 31 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話）、退費 2 筆、爽約與取消（客戶取消、治療師取消）。
   - 員工的 `password_hash` 目前是佔位字串，無法登入；登入功能完成後以 `usp_set_employee_password` 寫入。
 
 3. DB table設計
@@ -168,10 +168,10 @@ employee{
 client{
     INT client_id "PK"
     NVARCHAR(20) client_name
-    INT clinic_visit "FK 去哪家院所"
+    INT clinic_visit "FK 所屬分院，建檔後不可改"
     INT position_id "FK 身份是客戶"
     NVARCHAR(50) line_id "未來會綁定line_id"
-    NVARCHAR(20) phone "不可與其他客戶重複，NULL = 沒留電話"
+    NVARCHAR(20) phone "同一分院內不可重複，NULL = 沒留電話"
     NVARCHAR(10) sex "male / female / unknown"
     DATE birth_on "出生日"
     DATE first_visit_on "第一次治療日"
@@ -208,8 +208,6 @@ booking{
     DATETIME2(3) created_at "創建時間"
     DATETIME2(3) booked_at "客戶預約時間"
     DATETIME2(3) completed_at "完課時間"
-    DATETIME2(3) canceled_at "取消時間"
-    NVARCHAR(10) canceled_by "client / employee"
     NVARCHAR(2000) therapy_record "治療紀錄"
 }
 
@@ -222,13 +220,13 @@ booking_log{
     NVARCHAR(10) actor_type "employee / client / system"
     INT operator "FK 操作的員工，僅 employee 時有值"
     DATETIME2(3) acted_at "操作時間"
-    BIGINT purchased_id "FK 快照：操作完成後的購買紀錄，pending 時為 NULL"
+    BIGINT purchased_id "FK 快照：操作完成後的購買紀錄，pending 時為 NULL；客戶取消例外，記被取消的購買紀錄"
     INT employee_id "FK 快照：操作完成後的上課治療師"
     INT clinic_id "FK 快照：操作完成後的時段分院"
     DATETIME2(0) started_at "快照：操作完成後的開始時間"
     DATETIME2(0) ended_at "快照：操作完成後的結束時間"
     NVARCHAR(200) reason "使用者輸入的原因，例如取消原因"
-    NVARCHAR(200) note "系統產生的說明，例如重新開放的時段編號"
+    NVARCHAR(200) note "系統產生的說明，例如客戶取消後時段重新開放"
 }
 
 
@@ -236,10 +234,11 @@ booking_log{
 
 **設計說明**
 - **開設時段**：員工先以 `usp_create_booking` 開設一筆 `booking`（只有治療師與時間，`purchased_id` 為 NULL），客戶預約時再以 `usp_booking_client` 寫入 `purchased_id`。
-- **預約狀態**：`pending`（開放預約）→ `booked`（已預約）→ `completed`（完課）/ `no_show`（爽約）；`pending` 或 `booked` 都可改為 `canceled`。各狀態對應的時間欄位（`booked_at`、`completed_at`、`canceled_at`、`canceled_by`）由 CHECK constraint 保證一致，詳見 `db/schema.md`。
+- **預約狀態**：`pending`（開放預約）→ `booked`（已預約）→ `completed`（完課）/ `no_show`（爽約）；員工取消（撤掉空時段、治療師請假）把 `pending` 或 `booked` 改為 `canceled`；客戶取消則把同一列改回 `pending`，時段重新開放。各狀態對應的欄位（`purchased_id`、`booked_at`、`completed_at`）由 CHECK constraint 保證一致，詳見 `db/schema.md`。
 - **時段不可重疊**：同一治療師的時段不可重疊（開設、修改時段時檢查）；同一客戶的預約也不可重疊，跨療程、跨治療師都算（約課、修改已預約時段時檢查）。已取消的時段不計。
 - **取消的時間限制**：時段開始後（含開始那一刻）不能取消，只能記完課或爽約；開始前不能記爽約；完課沒有時間限制。
-- **取消而不刪除**：員工撤掉沒人預約的空時段，也是改成 `canceled`（`canceled_by = employee`），不刪除資料，保留操作紀錄。`canceled_by` 記誰要取消，`booking_log` 記誰在系統上操作（例如客戶打電話請櫃台取消：`canceled_by = client`、操作者是櫃台員工）。
+- **取消而不刪除，一個時段只有一列**：員工撤掉沒人預約的空時段，也是改成 `canceled`，不刪除資料。客戶取消時同一列回到 `pending`（清掉購買紀錄），不另開新列；被取消的是誰、何時、原因都記在 `booking_log`（客戶取消那筆 log 的 `purchased_id` 例外記被取消的購買紀錄）。`booking` 不存取消時間與取消者（V010 移除 `canceled_at`、`canceled_by`）；誰要取消看 log 的狀態變化（`→ pending` 客戶取消、`→ canceled` 員工取消），誰在系統上操作看 `booking_log.operator`（例如客戶打電話請櫃台取消：客戶取消、操作者是櫃台員工）。
+- **客戶依分院隔離**（V011）：客戶只能在所屬分院上課，各分院只看得到自己的客戶（管理員可看全部）。客戶要去別的分院，就在那間分院另建一筆 client，所以同一個人在不同分院會有多筆 client；電話、LINE 帳號改為同一分院內不可重複。所屬分院建檔後不能改；約課、改派已預約的時段都要符合客戶所屬分院（由 SP 檢查）。
 - **身份**：`position_id` 1 = 管理員、2 = 員工、3 = 客戶。客戶建檔時由 `usp_add_client` 固定寫入 3。
 - **離職**：已登記離職日（即使還沒到）的治療師不能再開新時段；離職日之前已開好的時段照常可約，離職日當天（含）之後的時段不能預約；員工作為操作者時，到離職日當天才失去權限。
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
@@ -247,7 +246,7 @@ booking_log{
 - **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。之後退費，已完成的課仍照算業績。
 - **分院歸屬**：時段開設時記下所在分院（`booking.clinic_id`，取治療師當下所屬的分院；治療師不跨分院），分院業績依此計算，治療師之後轉調不會把過去的業績帶到新分院。
 - **續課率**：只有「未退費、且至少完成一堂課」的購買才算數；在這樣的購買中有 2 筆以上的客戶算續課。從開業累計到截止時間計算，可依員工（該員工至少上過一堂的購買）、依療程（同一療程買 2 次以上）篩選（見 `fn_rebuy_rate`）。
-- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、分院、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照。
+- **操作紀錄**：每支寫入 `booking` 的 SP 在同一個 transaction 內寫一筆 `booking_log`，建立者、約課者、取消者等都從這裡查，`booking` 本身不存操作者。每筆 log 另外記下操作完成後的快照（購買紀錄、治療師、分院、起訖時間），所以換療程、換治療師、改時間之後，歷程仍然顯示當時的內容；操作前的值就是前一筆 log 的快照；例外是客戶取消那筆 log 記被取消的購買紀錄，不是操作後的 NULL。
 - **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次且退費後不能恢復，所以不另開 log 表，直接在 `client_purchased` 記 `purchased_operator`、`refund_operator`（與 `refund_at` 同時有值）。記的是在系統上操作的員工，不是銷售人員，不用來算業績。
 
 4. view / function設計
@@ -265,7 +264,7 @@ booking_log{
    - 營收報表（`vw_revenue_detail`）⬜ 待辦：
      - 目前的業績報表只有治療師抽成（`vw_employee_performance_detail`），另外補分院的銷售營收。
      - 「一筆金額異動一列」：購買時一筆正數（`purchased_at`、售價），退費時一筆負數（`refund_at`、退費金額），以 `UNION ALL` 組成。後端依期間、分院、療程 `GROUP BY`。退費認列在退費當期，不回頭改已經結算的月份。
-     - 營收歸屬分院：比照 V009，新增 `client_purchased.clinic_id`，購買時由 `usp_purchase_course` 記下客戶當下所屬的分院（`client.clinic_visit`，快照）。客戶之後換分院不影響過去的營收；舊資料以客戶目前的分院回填。
+     - 營收歸屬分院：~~新增 `client_purchased.clinic_id`~~ 不需要了。V011 起客戶依分院隔離、所屬分院不能改，購買的分院就是 `client.clinic_visit`，營收直接以它歸屬。
      - 退費金額：新增 `client_purchased.refund_amount`，由 `usp_refund` 傳入（必填），檢查 0 < 金額 ≤ 售價；與 `refund_at` 同時有值（CHECK constraint）。舊的退費資料回填售價全額。
      - 實作順序：新增 migration（兩個欄位、回填、constraint）→ 調整 `usp_purchase_course`、`usp_refund` → 建 `vw_revenue_detail`；同步更新 ER 圖、`db/schema.md`、`db/error_codes.md`。
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
@@ -282,11 +281,11 @@ booking_log{
    - 修改後的值記在 `booking_log` 的快照欄位，舊值就是前一筆 log 的快照（`booking` 只保留新值）；修改原因用選填參數 `@reason` 記在 `booking_log.reason`
    - 預約用
    1. usp_booking_client: 新增預約到可預約時段（檢查剩餘堂數、客戶時段重疊、治療師在該時段未離職）✅ 已完成
-   2. usp_change_status: 完課/取消/爽約；取消也涵蓋撤掉沒人預約的空時段（原規劃的 usp_delete_booking 併入這裡）。客戶取消時，原時段改為 canceled，並以相同治療師與時間新開一個 pending 時段；員工取消則不重新開放。時段開始後不能取消、開始前不能記爽約 ✅ 已完成
+   2. usp_change_status: 完課/取消/爽約；取消也涵蓋撤掉沒人預約的空時段（原規劃的 usp_delete_booking 併入這裡）。客戶取消時，同一列改回 pending（清掉購買紀錄），時段重新開放（V010 起；之前是原列取消再新開一列）；員工取消則改為 canceled，不重新開放。時段開始後不能取消、開始前不能記爽約 ✅ 已完成
    - 衝突檢查直接寫在各 SP 內，不另做 helper（原規劃的 usp_check_booking_conflict 取消）
    - 客戶與購買
-   1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話不與其他客戶重複）✅ 已完成
-   2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`）；檢查電話不與其他客戶重複，只有換到停業分院時才擋 ✅ 已完成
+   1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話不與同分院的客戶重複）✅ 已完成
+   2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`、所屬分院）；檢查電話不與同分院的其他客戶重複 ✅ 已完成
    3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
    4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約；已完成的課不擋）✅ 已完成
    - 治療紀錄

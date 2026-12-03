@@ -16,8 +16,8 @@ MAX_RANGE = timedelta(days=62)
 
 BOOKING_COLUMNS = (
     "booking_id, status, employee_id, employee_name, clinic_id, clinic_name,"
-    " client_id, client_name, purchased_id, purchased_list_id, list_name, session_count,"
-    " started_at, ended_at, created_at, booked_at, completed_at, canceled_at, canceled_by"
+    " client_id, client_name, client_clinic_id, client_clinic_name, purchased_id, purchased_list_id, list_name, session_count,"
+    " started_at, ended_at, created_at, booked_at, completed_at"
 )
 
 
@@ -65,7 +65,7 @@ def get_booking(booking_id: int):
 def list_booking_logs(booking_id: int):
     """操作歷程，依時間排序；「改了什麼」由前端比較相鄰兩筆的快照。"""
     return db.run(
-        "SELECT log_id, booking_id, action, from_status, to_status, actor_type, operator, operator_name,"
+        "SELECT log_id, booking_id, action, from_status, to_status, canceled_by, actor_type, operator, operator_name,"
         " acted_at, employee_id, employee_name, clinic_id, clinic_name, started_at, ended_at,"
         " purchased_id, client_id, client_name, purchased_list_id, list_name, reason, note"
         " FROM dbo.vw_booking_log_detail WHERE booking_id = ? ORDER BY acted_at, log_id",
@@ -138,11 +138,10 @@ def change_purchase(booking_id: int, body: ChangePurchase, operator: CurrentEmpl
 
 @router.post("/{booking_id}/status")
 def change_status(booking_id: int, body: ChangeStatus, operator: CurrentEmployee):
-    """完課、爽約、取消。客戶取消時 SP 會以同一時間重新開放一個時段，new_booking_id 為其編號。"""
-    result = db.call_procedure(
+    """完課、爽約、取消。客戶取消時同一個時段回到可預約（pending），取消紀錄留在操作歷程。"""
+    db.call_procedure(
         "usp_change_status",
         {"booking_id": booking_id, "operator": operator, "status": body.status,
          "canceled_by": body.canceled_by, "reason": body.reason},
-        outputs={"new_booking_id": "BIGINT"},
     )
-    return {"booking": _get_booking(booking_id), "new_booking_id": result.get("new_booking_id")}
+    return {"booking": _get_booking(booking_id)}

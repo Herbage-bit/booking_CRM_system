@@ -1,6 +1,6 @@
-/** 搜尋客戶（姓名或電話）的下拉選單。 */
+/** 搜尋客戶（姓名或電話）的下拉選單。只列這間分院的客戶（客戶只能在所屬分院上課）。 */
 
-import { Select, Space, Tag, Typography } from 'antd'
+import { Select, Space, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { useClientSearch } from '../api/queries'
 import type { Client } from '../api/types'
@@ -8,8 +8,8 @@ import type { Client } from '../api/types'
 interface Props {
   value?: number
   onChange?: (clientId: number, client: Client) => void
-  /** 目前分院的客戶排在前面 */
-  clinicId?: number
+  /** 時段所在的分院 */
+  clinicId: number
 }
 
 export default function ClientSelect({ value, onChange, clinicId }: Props) {
@@ -22,8 +22,7 @@ export default function ClientSelect({ value, onChange, clinicId }: Props) {
     return () => clearTimeout(timer)
   }, [input])
 
-  const { data = [], isFetching } = useClientSearch(q)
-  const clients = [...data].sort((a, b) => Number(b.clinic_visit === clinicId) - Number(a.clinic_visit === clinicId))
+  const { data: clients = [], isFetching } = useClientSearch(q, clinicId)
 
   return (
     <Select
@@ -31,7 +30,7 @@ export default function ClientSelect({ value, onChange, clinicId }: Props) {
       value={value}
       placeholder="輸入姓名或電話搜尋"
       loading={isFetching}
-      notFoundContent={isFetching ? '搜尋中…' : '找不到客戶'}
+      notFoundContent={isFetching ? '搜尋中…' : '這間分院找不到這位客戶'}
       onChange={(id: number) => {
         const client = clients.find((c) => c.client_id === id)
         if (client) onChange?.(id, client)
@@ -42,7 +41,6 @@ export default function ClientSelect({ value, onChange, clinicId }: Props) {
           <Space>
             <span>{c.client_name}</span>
             <Typography.Text type="secondary">{c.phone ?? '未留電話'}</Typography.Text>
-            <Tag>{c.clinic_name}</Tag>
           </Space>
         ),
       }))}

@@ -85,3 +85,62 @@ def test_missing_booking_is_not_found(client):
     r = client.post("/api/bookings/999999999/book", json={"client_id": 1, "purchased_id": 1}, headers=OPERATOR)
     assert r.status_code == 404
     assert r.json()["code"] == 50101
+
+
+# ---------- 客戶依分院隔離（V011）----------
+
+
+def _future_pending(client, clinic_id: int) -> dict:
+    rows = client.get("/api/bookings", params={**_range(days=14), "clinic_id": clinic_id, "status": ["pending"]}).json()
+    return next(b for b in rows if b["started_at"] > (datetime.now() + timedelta(hours=1)).isoformat())
+
+
+def _client_with_usable_purchase(client, clinic_id: int) -> tuple[int, int]:
+    for c in client.get("/api/clients", params={"clinic_id": clinic_id, "limit": 100}).json():
+        usable = client.get(f"/api/clients/{c['client_id']}/purchases", params={"usable": True}).json()
+        if usable:
+            return c["client_id"], usable[0]["purchased_id"]
+    raise AssertionError(f"分院 {clinic_id} 沒有可用購買紀錄的客戶")
+
+
+def test_client_search_scoped_to_clinic(client):
+    rows = client.get("/api/clients", params={"clinic_id": 2, "limit": 100}).json()
+    assert rows and all(r["clinic_visit"] == 2 for r in rows)
+
+
+def test_same_phone_allowed_in_different_clinics(client):
+    # seed 的客戶 31 是客戶 1 到另一間分院重新建檔，電話相同
+    first = client.get("/api/clients/1").json()
+    same = client.get("/api/clients", params={"q": first["phone"]}).json()
+    assert len({r["clinic_visit"] for r in same}) == len(same) >= 2
+
+
+def test_cannot_book_client_of_other_clinic(client):
+    slot = _future_pending(client, clinic_id=1)
+    client_id, purchased_id = _client_with_usable_purchase(client, clinic_id=2)
+    r = client.post(
+        f"/api/bookings/{slot['booking_id']}/book",
+        json={"client_id": client_id, "purchased_id": purchased_id},
+        headers=OPERATOR,
+    )
+    assert r.status_code == 409
+    assert r.json()["code"] == 50111
+
+
+def test_cannot_move_booked_slot_to_other_clinic(client):
+    booked = client.get("/api/bookings", params={**_range(days=14), "clinic_id": 1, "status": ["booked"]}).json()
+    slot = next(b for b in booked if b["started_at"] > (datetime.now() + timedelta(hours=1)).isoformat())
+    other = next(
+        e for e in client.get("/api/employees").json()
+        if e["position_id"] == 2 and e["clinic_id"] != 1 and e["resigned_on"] is None
+    )
+    # 改到很久以後的深夜，避開新治療師的既有時段（50210 會比 50212 先檢查）
+    start = (datetime.now() + timedelta(days=60)).replace(hour=23, minute=0, second=0, microsecond=0)
+    r = client.post(
+        f"/api/bookings/{slot['booking_id']}/reschedule",
+        json={"employee_id": other["employee_id"], "started_at": start.isoformat(),
+              "ended_at": (start + timedelta(hours=1)).isoformat()},
+        headers=OPERATOR,
+    )
+    assert r.status_code == 409
+    assert r.json()["code"] == 50212

@@ -48,8 +48,8 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
   const purchase = purchases.data?.find((p) => p.purchased_id === booking.purchased_id)
 
   const submitStatus = async (input: ChangeStatusInput, success: string) => {
-    const result = await changeStatus.mutateAsync(input)
-    message.success(result.new_booking_id ? `${success}，同時段已重新開放（#${result.new_booking_id}）` : success)
+    await changeStatus.mutateAsync(input)
+    message.success(success)
   }
 
   const action = (label: string, rule: Rule, onClick: () => void, extra?: { danger?: boolean; type?: 'primary' }) => {
@@ -102,9 +102,6 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
       <Descriptions size="small" column={1} bordered>
         <Descriptions.Item label="狀態">
           <Tag color={STATUS_COLOR[booking.status]}>{STATUS_LABEL[booking.status]}</Tag>
-          {booking.canceled_by && (
-            <Typography.Text type="secondary">{booking.canceled_by === 'client' ? '客戶取消' : '治療師取消'}</Typography.Text>
-          )}
         </Descriptions.Item>
         <Descriptions.Item label="時間">{formatRange(booking.started_at, booking.ended_at)}</Descriptions.Item>
         <Descriptions.Item label="治療師">
@@ -129,9 +126,6 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
         {booking.completed_at && (
           <Descriptions.Item label="完課時間">{dayjs(booking.completed_at).format('YYYY/MM/DD HH:mm')}</Descriptions.Item>
         )}
-        {booking.canceled_at && (
-          <Descriptions.Item label="取消時間">{dayjs(booking.canceled_at).format('YYYY/MM/DD HH:mm')}</Descriptions.Item>
-        )}
       </Descriptions>
 
       {actions.length > 0 && (
@@ -152,10 +146,10 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
       <ReasonModal
         open={dialog === 'cancel-client'}
         title="客戶取消"
-        description="不扣堂；同一時間會以同一位治療師重新開放為可預約的時段。"
+        description="不扣堂；這個時段會回到可預約，取消紀錄留在下方的操作歷程。"
         okText="確認取消"
         danger
-        onSubmit={(reason) => submitStatus({ status: 'canceled', canceled_by: 'client', reason }, '已取消')}
+        onSubmit={(reason) => submitStatus({ status: 'canceled', canceled_by: 'client', reason }, '已取消，時段重新開放')}
         onClose={() => setDialog(null)}
       />
       <ReasonModal

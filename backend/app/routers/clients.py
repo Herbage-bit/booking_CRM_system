@@ -25,7 +25,7 @@ def search_clients(
     clinic_id: int | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
-    """q：姓名或電話的部分字串。"""
+    """q：姓名或電話的部分字串。clinic_id：只查這間分院的客戶（客戶資料依分院隔離，約課時一定要帶）。"""
     where, params = [], []
     if q and q.strip():
         pattern = _like_pattern(q.strip())

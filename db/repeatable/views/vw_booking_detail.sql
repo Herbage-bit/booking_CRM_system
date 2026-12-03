@@ -2,7 +2,7 @@ USE booking_sys;
 GO
 
 -- 一筆預約一列。不要 join booking_log（一筆預約有多筆 log，會讓列數倍增，堂數、業績都會算錯）；
--- 操作歷程另外查 booking_log。
+-- 操作歷程另外查 booking_log。取消時間與誰取消也查 log（V010 起 booking 不記）。
 -- 單堂價等計算欄位只在這裡定義；vw_employee_performance_detail 建在這支 view 上，
 -- 所以部署時這支要先建（views 資料夾依檔名順序執行即可）。
 CREATE OR ALTER VIEW dbo.vw_booking_detail
@@ -29,8 +29,6 @@ b.created_at,
 b.purchased_id,
 b.booked_at,
 b.completed_at,
-b.canceled_at,
-b.canceled_by,
 b.therapy_record,
 tl.commission_rate
 FROM dbo.booking AS b

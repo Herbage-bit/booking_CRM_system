@@ -7,7 +7,7 @@ import { errorMessage } from '../api/client'
 import { useCreateBooking, useCreateBookingBatch } from '../api/queries'
 import type { BatchResult, Employee, SlotInput } from '../api/types'
 import dayjs, { toApi } from '../lib/dayjs'
-import { DURATION_OPTIONS, minutesOf, START_TIME_OPTIONS } from './timeOptions'
+import { DURATION_OPTIONS, endsByCloseRule, minutesOf, START_TIME_OPTIONS } from './timeOptions'
 
 export interface SlotDraft {
   employeeId?: number
@@ -48,7 +48,8 @@ export default function CreateSlotModal({ open, draft, therapists, onClose }: Pr
     const start = dayjs(draft?.start ?? dayjs().add(1, 'day').hour(9).minute(0))
     const startTime = start.format('HH:mm')
     return {
-      employee_id: draft?.employeeId ?? therapists[0]?.employee_id,
+      // 日曆有篩選單一治療師時才帶入；否則讓使用者自己選，避免開錯人
+      employee_id: draft?.employeeId ?? (therapists.length === 1 ? therapists[0].employee_id : undefined),
       date: start.startOf('day'),
       range: [start.startOf('day'), start.startOf('day').add(6, 'day')],
       weekdays: [1, 2, 3, 4, 5, 6],
@@ -129,7 +130,7 @@ export default function CreateSlotModal({ open, draft, therapists, onClose }: Pr
               <Form.Item name="start_time" rules={[{ required: true, message: '請選擇開始時間' }]} style={{ flex: 1 }}>
                 <Select options={START_TIME_OPTIONS} showSearch />
               </Form.Item>
-              <Form.Item name="duration" style={{ flex: 1 }}>
+              <Form.Item name="duration" dependencies={['start_time']} rules={[endsByCloseRule('start_time')]} style={{ flex: 1 }}>
                 <Select options={DURATION_OPTIONS} />
               </Form.Item>
             </div>
@@ -151,7 +152,13 @@ export default function CreateSlotModal({ open, draft, therapists, onClose }: Pr
               >
                 <Select mode="multiple" options={START_TIME_OPTIONS} />
               </Form.Item>
-              <Form.Item name="duration" label="長度" style={{ flex: 1 }}>
+              <Form.Item
+                name="duration"
+                label="長度"
+                dependencies={['start_times']}
+                rules={[endsByCloseRule('start_times')]}
+                style={{ flex: 1 }}
+              >
                 <Select options={DURATION_OPTIONS} />
               </Form.Item>
             </div>

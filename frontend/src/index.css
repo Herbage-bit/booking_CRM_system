@@ -10,23 +10,50 @@ body {
   background: #f5f6f8;
 }
 
+/* 上排（系統名稱 + 頂端列）用主題藍，側邊欄用深藍；顏色定義在 main.tsx 的 Layout / Menu token */
 .brand {
   height: 64px;
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  font-size: 18px;
+  padding: 0 16px;
+  font-size: 17px;
   font-weight: 600;
-  color: #2bb57f;
-  border-bottom: 1px solid #f0f0f0;
+  color: #fff;
+  background: #0066ff;
+  white-space: nowrap;
+  overflow: hidden;
+  gap: 10px;
+}
+
+.brand-icon {
+  font-size: 22px;
+}
+
+/* 收合時只留圖示，置中 */
+.brand.collapsed {
+  justify-content: center;
+  padding: 0;
 }
 
 .app-header {
-  background: #fff;
-  border-bottom: 1px solid #f0f0f0;
   display: flex;
-  justify-content: flex-end;
-  padding: 0 24px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 24px 0 12px;
+}
+
+.app-header .sider-toggle {
+  color: #fff;
+  font-size: 18px;
+}
+
+.app-header .sider-toggle:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.header-label {
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .app-content {
@@ -36,7 +63,7 @@ body {
 /* ---------- 日曆 ---------- */
 
 .calendar-card .rbc-calendar {
-  height: calc(100vh - 230px);
+  height: calc(100vh - 270px);
   min-height: 560px;
 }
 
@@ -53,7 +80,7 @@ body {
 
 .rbc-event {
   border-radius: 4px;
-  padding: 2px 6px;
+  padding: 3px 6px;
   font-size: 13px;
 }
 
@@ -66,31 +93,48 @@ body {
   height: 2px;
 }
 
+/*
+ * 顏色 = 治療師（--tc，由 eventPropGetter 帶入），樣式 = 狀態：
+ * 可預約：白底虛線框；已預約：實心；完課：淡底 + 左邊粗線；爽約：斜紋 + 左邊粗線；已取消：灰色刪除線
+ */
+.booking-event {
+  --tc: #8c8c8c;
+}
+
 .booking-event.status-pending {
-  background: #fff;
-  color: #8c8c8c;
-  border: 1px dashed #bfbfbf;
+  background: color-mix(in srgb, var(--tc) 6%, #fff);
+  color: var(--tc);
+  border: 1.5px dashed var(--tc);
 }
 
 .booking-event.status-booked {
-  background: #e6f4ff;
-  color: #0958d9;
-  border: 1px solid #91caff;
-  border-left: 4px solid #1677ff;
+  background: var(--tc);
+  color: #fff;
+  border: 1px solid var(--tc);
 }
 
+/* 完課：反灰 + 刪除線，表示已經結束；左邊留淡化的治療師色條，還看得出是誰的課
+   （已取消也是灰色刪除線，但沒有色條、顏色更淡，而且預設隱藏） */
 .booking-event.status-completed {
-  background: #e8f7ef;
-  color: #237a52;
-  border: 1px solid #a7e1c4;
-  border-left: 4px solid #2bb57f;
+  background: #f0f0f0;
+  color: #8c8c8c;
+  border: 1px solid #e0e0e0;
+  border-left: 4px solid color-mix(in srgb, var(--tc) 45%, #d9d9d9);
+}
+
+.booking-event.status-completed .event-body > div:not(.event-therapist) {
+  text-decoration: line-through;
 }
 
 .booking-event.status-no_show {
-  background: #fff7e6;
-  color: #ad4e00;
-  border: 1px solid #ffd591;
-  border-left: 4px solid #fa8c16;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--tc) 18%, #fff) 0 6px,
+    #fff 6px 12px
+  );
+  color: color-mix(in srgb, var(--tc) 70%, #000);
+  border: 1px solid color-mix(in srgb, var(--tc) 35%, #fff);
+  border-left: 4px solid var(--tc);
 }
 
 .booking-event.status-canceled {
@@ -101,7 +145,83 @@ body {
 }
 
 .booking-event.past.status-pending {
-  opacity: 0.5;
+  opacity: 0.45;
+}
+
+/* 選取中的時段：加外框，不改顏色 */
+.booking-event.rbc-selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--tc);
+}
+
+.therapist-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--tc);
+}
+
+/* 治療師標籤：圖例兼篩選 */
+.therapist-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.therapist-chip {
+  --tc: #595959;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 14px;
+  background: #fff;
+  color: #262626;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.therapist-chip:hover {
+  border-color: var(--tc);
+}
+
+.therapist-chip.checked {
+  border-color: var(--tc);
+  background: color-mix(in srgb, var(--tc) 14%, #fff);
+  color: color-mix(in srgb, var(--tc) 75%, #000);
+  font-weight: 600;
+}
+
+.therapist-chip.all.checked {
+  --tc: #0066ff;
+}
+
+/* 時段內容：第一行治療師，接著客戶、療程 */
+.event-body {
+  line-height: 1.35;
+  overflow: hidden;
+}
+
+/* 同時段多位治療師並排時格子會變窄：每行不換行、超出用 …（滑鼠移上去看完整內容） */
+.event-body > div,
+.rbc-event-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event-therapist {
+  font-weight: 600;
+}
+
+.event-therapy {
+  opacity: 0.85;
 }
 
 .legend-swatch {
@@ -111,14 +231,54 @@ body {
   border-radius: 2px;
   margin-right: 4px;
   vertical-align: -1px;
+  --tc: #595959;
 }
 
-/* 日檢視整欄都是今天，不用今天的底色 */
+/* 今天那一欄的格子不上底色（日檢視整欄都是今天）；今天改由日期標題標示 */
 .rbc-time-view .rbc-today {
   background-color: transparent;
 }
 
-/* 一小時 64px，放得下時間、客戶、療程三行 */
+/*
+ * 日期列（上方）與時間欄（左側）用中性灰底，和白底的預約區分開；
+ * 今天的日期用主題色文字與底線標示
+ */
+.rbc-time-header,
+.rbc-time-header .rbc-time-header-gutter {
+  background: #f2f3f5;
+}
+
+.rbc-time-view .rbc-time-header .rbc-header {
+  color: #434343;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.rbc-time-view .rbc-time-header .rbc-header.rbc-today {
+  color: #0066ff;
+  box-shadow: inset 0 -3px 0 #0066ff;
+}
+
+.rbc-time-content > .rbc-time-gutter {
+  background: #f7f8fa;
+  border-right: 1px solid #e0e0e0;
+}
+
+.rbc-time-gutter .rbc-label {
+  color: #595959;
+  font-weight: 500;
+}
+
+/* 一小時 96px，放得下時間、治療師、客戶、療程四行 */
 .rbc-timeslot-group {
-  min-height: 64px;
+  min-height: 96px;
+}
+
+.rbc-time-gutter .rbc-label {
+  font-size: 13px;
+}
+
+/* 週檢視的日期標題 */
+.rbc-time-header-content .rbc-header {
+  padding: 8px 4px;
+  font-size: 14px;
 }
