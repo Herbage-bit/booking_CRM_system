@@ -1,0 +1,78 @@
+/** 預約的操作歷程。每筆 log 是操作完成後的快照，和前一筆比較就知道改了什麼。 */
+
+import { Empty, Spin, Tag, Timeline, Typography } from 'antd'
+import { useBookingLogs } from '../api/queries'
+import type { BookingLog } from '../api/types'
+import { STATUS_LABEL } from '../lib/bookingRules'
+import dayjs from '../lib/dayjs'
+
+const ACTION_LABEL: Record<BookingLog['action'], string> = {
+  create: '開設時段',
+  book: '約課',
+  update: '修改',
+  cancel: '取消',
+  complete: '完課',
+  no_show: '爽約',
+}
+
+const ACTION_COLOR: Record<BookingLog['action'], string> = {
+  create: 'gray',
+  book: 'blue',
+  update: 'purple',
+  cancel: 'red',
+  complete: 'green',
+  no_show: 'orange',
+}
+
+const slot = (l: BookingLog) => `${dayjs(l.started_at).format('MM/DD (dd) HH:mm')}–${dayjs(l.ended_at).format('HH:mm')}`
+
+function changes(log: BookingLog, prev: BookingLog | undefined): string[] {
+  if (log.action === 'book') return [`客戶 ${log.client_name}・${log.list_name}`]
+  if (!prev) return [`${log.employee_name}・${slot(log)}`]
+  const result: string[] = []
+  if (prev.employee_id !== log.employee_id) result.push(`治療師 ${prev.employee_name} → ${log.employee_name}`)
+  if (prev.clinic_id !== log.clinic_id) result.push(`分院 ${prev.clinic_name} → ${log.clinic_name}`)
+  if (prev.started_at !== log.started_at || prev.ended_at !== log.ended_at) result.push(`時間 ${slot(prev)} → ${slot(log)}`)
+  if (prev.purchased_id !== log.purchased_id && log.purchased_id !== null && prev.purchased_id !== null) {
+    result.push(`療程 ${prev.list_name} → ${log.list_name}`)
+  }
+  return result
+}
+
+export default function BookingHistory({ bookingId }: { bookingId: number }) {
+  const { data, isLoading } = useBookingLogs(bookingId)
+  if (isLoading) return <Spin size="small" />
+  if (!data?.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有紀錄" />
+
+  return (
+    <Timeline
+      items={data.map((log, i) => ({
+        color: ACTION_COLOR[log.action],
+        content: (
+          <div>
+            <div>
+              <strong>{ACTION_LABEL[log.action]}</strong>
+              {log.from_status && (
+                <Tag style={{ marginLeft: 8 }}>
+                  {STATUS_LABEL[log.from_status]} → {STATUS_LABEL[log.to_status]}
+                </Tag>
+              )}
+            </div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {dayjs(log.acted_at).format('YYYY/MM/DD HH:mm')}・{log.operator_name ?? (log.actor_type === 'client' ? '客戶' : '系統')}
+            </Typography.Text>
+            {changes(log, data[i - 1]).map((c) => (
+              <div key={c}>{c}</div>
+            ))}
+            {log.reason && <div>原因：{log.reason}</div>}
+            {log.note && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {log.note}
+              </Typography.Text>
+            )}
+          </div>
+        ),
+      }))}
+    />
+  )
+}

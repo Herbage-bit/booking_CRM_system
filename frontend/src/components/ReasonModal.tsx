@@ -1,0 +1,58 @@
+/** 需要（選填）原因的確認對話框：取消、爽約、撤掉時段等。原因會記在 booking_log.reason。 */
+
+import { App, Input, Modal, Typography } from 'antd'
+import { useState } from 'react'
+import { errorMessage } from '../api/client'
+
+interface Props {
+  open: boolean
+  title: string
+  description?: string
+  okText: string
+  danger?: boolean
+  placeholder?: string
+  onSubmit: (reason: string | undefined) => Promise<unknown>
+  onClose: () => void
+}
+
+export default function ReasonModal({ open, title, description, okText, danger, placeholder, onSubmit, onClose }: Props) {
+  const { message } = App.useApp()
+  const [reason, setReason] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleOk = async () => {
+    setSubmitting(true)
+    try {
+      await onSubmit(reason.trim() || undefined)
+      setReason('')
+      onClose()
+    } catch (error) {
+      message.error(errorMessage(error))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      title={title}
+      okText={okText}
+      okButtonProps={{ danger }}
+      confirmLoading={submitting}
+      onOk={handleOk}
+      onCancel={onClose}
+      destroyOnHidden
+    >
+      {description && <Typography.Paragraph type="secondary">{description}</Typography.Paragraph>}
+      <Input.TextArea
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        maxLength={200}
+        showCount
+        rows={3}
+        placeholder={placeholder ?? '原因（選填）'}
+      />
+    </Modal>
+  )
+}

@@ -1,0 +1,218 @@
+# 系統實作規劃與改動紀錄（前後端）
+
+本文件記錄前端（React/Vite）與後端（FastAPI）的實作規劃、技術選擇與每次改動。資料庫設計以 `db/schema.md` 為準，整體專案規劃以 `blueprint_revised.md` 為準；這裡只寫「應用程式怎麼接上資料庫」。
+
+> 狀態：**第一階段（日曆）完成**（2026-12-03）；下一步：客戶 CRM、報表
+
+---
+
+## 1. 範圍
+
+對應 blueprint「6. 專案開發流程」的**階段 2**：FastAPI 與 React 日曆畫面，在本機完成。分批進行，**第一階段只做日曆**（第 6 節步驟 1–4），客戶 CRM 與報表等日曆完成後再做。
+
+| 第一階段：日曆 | 之後再做 | 先不做（之後的階段或等 DB 補齊） |
+|---|---|---|
+| 看預約、開時段（含批次）、約課、改期、換療程、完課、爽約、取消、操作歷程 | 客戶 CRM：列表搜尋、建檔、修改、購課、退費、預約紀錄 | 登入、JWT、RLS（階段 3；`usp_get_employee_login` 也還沒寫） |
+| 約課需要的查詢：搜尋客戶、客戶可用的購買紀錄（唯讀） | 報表：治療師抽成業績、續課率 | 治療紀錄（缺 `usp_save_therapy_record`） |
+| 開發用的「操作者」切換（取代登入，見 4-3） | | 營收報表、員工管理後台、Docker、AWS、Line、AI agent |
+
+---
+
+## 2. 目錄結構
+
+```
+tibame_finalProject/
+├─ backend/                  FastAPI
+│  ├─ app/
+│  │  ├─ main.py             建立 app、掛 router、錯誤處理
+│  │  ├─ config.py           讀 .env（連線字串、AUTH_MODE）
+│  │  ├─ db.py               pyodbc 連線、查詢 / 呼叫 SP 的共用函式
+│  │  ├─ errors.py           SP 錯誤代碼 → HTTP 回應
+│  │  ├─ deps.py             目前操作者（開發模式讀 header；之後換 JWT）
+│  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
+│  │  └─ routers/            masters、bookings、clients（之後加 purchases、reports）
+│  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
+│  ├─ requirements.txt
+│  └─ .env.example           範本；.env 不進 git
+├─ frontend/                 React + Vite + TypeScript
+│  ├─ src/
+│  │  ├─ api/                client.ts（fetch 包裝、錯誤）、types.ts、queries.ts（TanStack Query hooks）
+│  │  ├─ context/            AppSettings：目前分院、目前操作者（存 localStorage）
+│  │  ├─ lib/                dayjs 設定（週一開始、API 時間格式）、bookingRules（按鈕何時可按）
+│  │  ├─ pages/              CalendarPage（之後加 Clients、ClientDetail、Reports）
+│  │  ├─ components/         BookingDrawer、CreateSlotModal、BookModal、RescheduleModal、
+│  │  │                      ChangePurchaseModal、ReasonModal、BookingHistory、ClientSelect、PurchasePicker
+│  │  ├─ App.tsx             版面（選單、分院切換、操作者切換）與路由
+│  │  └─ main.tsx
+│  └─ vite.config.ts         開發時 /api 代理到後端 :8000
+├─ .claude/launch.json       預覽用的啟動設定（前端、後端）
+└─ .gitignore                新增：.venv、node_modules、.env、dist 等
+```
+
+---
+
+## 3. 技術選擇
+
+| 項目 | 選擇 | 理由 |
+|---|---|---|
+| 後端 | FastAPI + Uvicorn，Python 3.13，`venv` + `requirements.txt` | blueprint 指定；本機沒有 uv，用內建 venv 最單純 |
+| 資料庫連線 | **pyodbc + ODBC Driver 18**，直接寫 SQL，不用 ORM | 寫入全部走 SP、讀取全部走 view / function，ORM 幫不上忙；參數一律用 `?` 綁定 |
+| 前端 | React + Vite + **TypeScript** | API 欄位多，有型別比較不會傳錯參數 |
+| UI 元件 | **Ant Design**（內建 zh_TW） | 後台型 CRM 需要的表格、表單、日期選擇、Modal、Drawer 都有，中文語系完整 |
+| 日曆 | **react-big-calendar**（MIT） | 日檢視支援「一位治療師一欄」（resources），接近 `images/booking.png`；FullCalendar 的同等功能是付費版 |
+| 資料抓取 | TanStack Query | 快取與寫入後重新整理，日曆和客戶頁面都會用到 |
+| 路由 | React Router | |
+| 圖表 | Recharts | 報表頁的長條圖 |
+| 日期 | dayjs | Ant Design 本身也用 dayjs |
+
+---
+
+## 4. 後端設計
+
+### 4-1. 連線與呼叫方式
+
+- `autocommit=True`：transaction 由 SP 自己管理。
+- 連線字串放 `.env`，本機用 Windows 驗證（`Trusted_Connection=yes`），之後上 AWS 改成帳號密碼。
+- SP 的 OUTPUT 參數：pyodbc 不支援，改用一個 batch：`DECLARE @id BIGINT; EXEC dbo.usp_create_booking ..., @booking_id = @id OUTPUT; SELECT @id;`
+- ODBC 連線預設 `QUOTED_IDENTIFIER ON`，不會遇到 sqlcmd 的那個問題。
+- 讀取只 `SELECT` view / function，不碰 base table（為階段 3 只授權 view 做準備）。
+
+### 4-2. 錯誤處理
+
+SP 以 `THROW 5xxxx` 回報的錯誤，從 pyodbc 的錯誤訊息解析出代碼與中文訊息，統一回傳：
+
+```json
+HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
+```
+
+- 5xxxx 業務錯誤預設回 409；操作者不存在或已離職（各 SP 的第一個檢查，例如 50001、50108）回 403；網址上的預約不存在（50101、50206、50302）回 404。對應表在 `backend/app/errors.py`，新增 SP 時要補。
+- 其他資料庫錯誤回 500（`資料庫發生錯誤，請稍後再試`），不把原始錯誤訊息傳給前端，只寫在後端 log。
+- 參數格式錯誤（缺欄位、型別不對、結束早於開始、帶時區的時間）由 Pydantic 擋下，回 422。
+- 所有錯誤回應的格式都是 `{ "code", "message" }`，包括 401、404、422。
+- 時間一律是**本地時間、不帶時區**（`2026-12-04T09:00:00`），秒數捨去；帶時區的時間回 422，避免前端送 UTC 造成 8 小時誤差。
+
+### 4-3. 目前操作者（開發模式）
+
+SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
+
+- `.env` 設 `AUTH_MODE=dev` 時，後端從 header `X-Dev-Employee-Id` 讀操作者；前端右上角有「目前操作者」下拉選單（Admin、各治療師）。
+- 所有 API 都透過 `deps.get_current_employee()` 取得操作者。階段 3 只要把這個函式換成驗證 JWT，router 不用改。
+- `AUTH_MODE` 不是 `dev` 時，這個 header 一律無效。
+
+### 4-4. API 清單
+
+全部以 `/api` 開頭。第一階段已完成的標 ✅，其餘在 CRM、報表階段實作。另有 `GET /health`（檢查資料庫連線）。
+
+| Method | 路徑 | 對應 DB 物件 | 說明 |
+|---|---|---|---|
+| GET | `/clinics` | `vw_clinic_details` | `?active=true` 只列營業中 | ✅
+| GET | `/employees` | `vw_employee_details` | `?clinic_id`、`?active=true` | ✅
+| GET | `/therapies` | `vw_therapy_list_details` | `?active=true` 只列販售中 | ✅
+| GET | `/bookings` | `vw_booking_detail` | `?from&to`（必填，前含後不含）、`clinic_id`、`employee_id`、`status`、`client_id` | ✅
+| POST | `/bookings` | `usp_create_booking` | 開設時段 | ✅
+| POST | `/bookings/batch` | `usp_create_booking` × N | 一次開多個時段（例如整週）；逐筆呼叫，回傳每筆成功或失敗原因 | ✅
+| POST | `/bookings/{id}/book` | `usp_booking_client` | 約課 | ✅
+| POST | `/bookings/{id}/reschedule` | `usp_reschedule_booking` | 改時間 / 改治療師 | ✅
+| POST | `/bookings/{id}/change-purchase` | `usp_change_booking_purchase` | 換療程 | ✅
+| POST | `/bookings/{id}/status` | `usp_change_status` | 完課、爽約、取消（client / employee） | ✅
+| GET | `/bookings/{id}` | `vw_booking_detail` | 單筆預約（詳情抽屜用） ✅ |
+| GET | `/bookings/{id}/logs` | `vw_booking_log_detail` | 操作歷程 | ✅
+| GET | `/clients` | `vw_client_details` | `?q`（姓名或電話）、`clinic_id`、`limit`（預設 20，最多 100） | ✅
+| GET | `/clients/{id}` | `vw_client_details` | | ✅
+| POST | `/clients` | `usp_add_client` | |
+| PUT | `/clients/{id}` | `usp_update_client` | |
+| GET | `/clients/{id}/purchases` | `vw_client_purchased` | `?usable=true`：未退費且有剩餘堂數（約課時選療程用） | ✅
+| POST | `/clients/{id}/purchases` | `usp_purchase_course` | 購課 |
+| POST | `/purchases/{id}/refund` | `usp_refund` | 退費 |
+| GET | `/reports/performance` | `vw_employee_performance_detail` | `?from&to&clinic_id&employee_id&group_by=employee\|clinic\|therapy\|day` |
+| GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id`；不帶 employee_id 時另外回傳每位治療師的續課率 |
+
+---
+
+## 5. 前端設計
+
+### 5-1. 版面
+
+左側選單：日曆、客戶、報表。右上角：分院切換、目前操作者（開發模式）。
+
+### 5-2. 日曆（主畫面）
+
+- **日檢視**：選定分院，一位治療師一欄，08:00–19:00（同 `images/booking.png`）。欄位是這段期間在這間分院上班的治療師（到職前、離職後不顯示）；分院裡若有已轉調治療師的時段，也會補一欄。**週檢視**：單一治療師一週（週一開始）。
+- 顏色依狀態：空時段（虛線）、已預約（藍）、完課（綠）、爽約（橘）、取消（灰、刪除線，預設隱藏，可切換顯示）；已過去的空時段變淡。
+- 點空白處或拖曳一段時間 → 開設時段（帶入點選的治療師與時間，拖曳時帶入長度）；右上角「開設時段」按鈕也可以開。
+  - 單一時段：治療師、日期、開始時間（15 分鐘一格）、長度（30–120 分鐘）。
+  - 批次開設：日期範圍 × 星期幾 × 多個開始時間，一次最多 100 個；過去的時間自動略過，重疊的會失敗並逐筆列出原因。
+- 點任何時段 → 詳情抽屜：狀態、時間、治療師、客戶、療程（已用 / 剩餘堂數）、約課 / 完課 / 取消時間，下方是操作歷程。
+  - 可預約：約課（搜尋客戶 → 選可用的購買紀錄 → 確認）、改期、撤掉時段。
+  - 已預約：完課、爽約、改期、換療程、客戶取消（同時段重新開放）、治療師取消。
+  - 完課、爽約、已取消：只能看，沒有操作。
+- 按鈕依時間規則停用，滑鼠移上去顯示原因（例如時段開始後不能取消、還沒開始不能記爽約），最終仍以 SP 檢查為準。
+- 操作歷程比較相鄰兩筆 log 的快照，顯示「治療師 A → B」「時間 X → Y」「療程 A → B」，以及原因與系統備註。
+- 改期可以改派到其他分院的治療師（依分院分組顯示）；時段的分院由 SP 依新治療師重寫。
+
+### 5-3. 客戶
+
+- 列表：搜尋姓名 / 電話、篩分院，顯示 LINE 綁定狀態。新增客戶。
+- 客戶頁：基本資料（可編輯）、購買紀錄（已用 / 剩餘堂數、退費）、購課、預約紀錄（過去與未來）。
+
+### 5-4. 報表
+
+- 業績：期間、分院、治療師篩選；依治療師 / 療程 / 日期彙總堂數與抽成，長條圖 + 表格。
+- 續課率：截止日，整體與各治療師。
+
+---
+
+## 6. 實作步驟
+
+每一步完成後更新本文件第 8 節，並實際在瀏覽器操作確認。
+
+| # | 內容 | 狀態 |
+|---|---|---|
+| 1 | 專案骨架：`.gitignore`、backend（venv、FastAPI、DB 連線、錯誤處理、操作者）、frontend（Vite、Ant Design、Router、Query、/api 代理）、`.claude/launch.json` | ✅ |
+| 2 | 基本資料 API 與版面（選單、分院切換、操作者切換） | ✅ |
+| 3 | 日曆讀取：`GET /bookings`，日檢視（治療師分欄）、週檢視 | ✅ |
+| 4 | 預約操作：開時段（含批次）、約課、完課、爽約、取消、改期、換療程、操作歷程 | ✅ |
+| 5 | 客戶 CRM：列表、建檔、修改、購課、退費、預約紀錄 | ⬜ |
+| 6 | 報表：業績、續課率 | ⬜ |
+| 7 | 收尾：pytest、完整流程驗證、重灌 seed、更新文件 | 日曆部分 ✅ |
+
+### 本機啟動
+
+```powershell
+# 第一次：建立 venv、安裝套件、複製設定
+python -m venv backend\.venv
+backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
+npm --prefix frontend install
+
+# 啟動（兩個終端機）
+backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000 --reload
+npm --prefix frontend run dev        # http://localhost:5173
+
+# 測試
+cd backend; .venv\Scripts\python.exe -m pytest
+```
+
+API 文件：後端啟動後開 `http://localhost:8000/docs`。
+
+**測試方式**：pytest 測錯誤代碼解析與讀取類 API；寫入類流程在瀏覽器實際操作。寫入會改到本機 `booking_sys` 的資料，驗證完以 `reset_mock_data.sql` + `seed_mock_data.sql` 重灌。
+
+---
+
+## 7. 待決定與風險
+
+- **時區**：SP 用 `SYSDATETIME()` 取「現在」。本機是台灣時間沒問題，但 **RDS 預設是 UTC**，上 AWS 時要在建立 RDS 執行個體時把時區設成 `Taipei Standard Time`（建立後不能改），否則「不可開設過去的時段」等檢查會差 8 小時。
+- **時段長度**：開時段、改期都可以選 30–120 分鐘，DB 沒有限制；seed 的資料都是 1 小時。
+- **批次開時段**：沒有對應的 SP，由後端逐筆呼叫 `usp_create_booking`，部分成功時回報哪些失敗；不包成同一個 transaction。
+- **前端打包大小**：`vite build` 會警告主程式超過 500 kB（主要是 Ant Design）。之後頁面變多時，用 `React.lazy` 依路由拆分。
+- **測試套件警告**：Starlette 提示 TestClient 之後要改用 `httpx2`，目前不影響測試結果。
+- **登入**：階段 3 補 `usp_get_employee_login` 與 JWT 後，移除開發模式的操作者切換（`AUTH_MODE=dev` 以外不生效）。
+
+---
+
+## 8. 改動紀錄
+
+| 日期 | 內容 |
+|---|---|
+| 2026-12-03 | 建立本文件，完成規劃；確認技術選擇，範圍先限定日曆（步驟 1–4） |
+| 2026-12-03 | 完成第一階段（日曆）。後端：FastAPI 骨架、pyodbc 連線與 SP 呼叫（OUTPUT 參數以 batch 取回）、SP 錯誤代碼轉 HTTP（409 / 403 / 404）、開發模式操作者、基本資料 / 預約 / 客戶查詢 API、16 個 pytest。前端：Vite + React + TS + Ant Design + react-big-calendar；版面、分院與操作者切換、日 / 週檢視、開時段（單一與批次）、約課、完課、爽約、客戶取消、治療師取消、撤掉時段、改期、換療程、操作歷程。瀏覽器實測約課、客戶取消（重新開放）、重疊錯誤、批次部分失敗、改期與歷程差異，測完重灌 seed |

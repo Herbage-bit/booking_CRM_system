@@ -2,6 +2,14 @@
 
 結訓專題。前端 React/Vite、後端 Python FastAPI、資料庫 SQL Server，Docker 部署到 AWS。整體規劃見 `blueprint_revised.md`。
 
+## 前後端
+
+- 規劃、API 清單、畫面設計與改動紀錄：`system_layout.md`。改了前後端就更新它的第 6 節（步驟狀態）與第 8 節（改動紀錄）；API 有增減就更新 4-4。
+- `backend/`：FastAPI + pyodbc，不用 ORM。讀取只查 view / function，寫入只呼叫 SP（`app/db.py` 的 `run`、`call_procedure`），參數一律用 `?` 綁定。SP 的錯誤代碼對應 HTTP 狀態在 `app/errors.py`。
+- `frontend/`：React + Vite + TypeScript + Ant Design。API 呼叫集中在 `src/api/`；時間一律送本地時間、不帶時區（`src/lib/dayjs.ts` 的 `toApi`）。
+- 目前操作者：登入完成前，`AUTH_MODE=dev` 時從 header `X-Dev-Employee-Id` 讀（`app/deps.py`），正式環境不可設為 dev。
+- 改完要跑：`backend` 的 pytest、`frontend` 的 `npx tsc -b` 與 `npx oxlint`。
+
 ## 資料庫
 
 - 資料庫 `booking_sys`，物件一律放 `dbo`。
