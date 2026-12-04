@@ -19,7 +19,7 @@
 ### 檔案
 
 - `db/migration/V###_<說明>.sql`：表格、欄位、constraint、索引的變更，依版號順序執行。已套用的 migration 不要改，要調整就新增下一版。
-- `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`、`db/repeatable/functions/fn_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。部署順序：functions → views → stored_procedures（view 會引用 function）。
+- `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`、`db/repeatable/functions/fn_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。部署順序：functions → views → stored_procedures（view 會引用 function）。`db/deploy.ps1` 依這個順序執行（本機與 CI 共用），view 依檔名排序，新增 view 若引用檔名排在後面的 view 要調整腳本。
 - function 一律用 inline table-valued function，不加 `WITH SCHEMABINDING`；只放 SP 與報表共用的規則。只是篩選條件的查詢用 view，由後端組 WHERE。
 - `db/seed/seed_mock_data.sql`：開發用 mock data，只能在空資料庫執行；`db/seed/reset_mock_data.sql` 清空資料（只限本機）。schema 或 SP 參數改了，要確認 seed 還跑得過。
 - 用 sqlcmd 執行一律加 `-I -f 65001`：`-I` 讓 `QUOTED_IDENTIFIER` 為 ON（`client` 有 filtered index，寫入時必須 ON，建立 view / SP 時也會記住這個設定）；`-f 65001` 以 UTF-8 讀檔，否則中文註解會被當成 cp950 讀錯。

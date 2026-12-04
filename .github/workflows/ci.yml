@@ -1,0 +1,125 @@
+# PR 檢查：前端型別與 lint、從空資料庫建出整套 schema 並跑後端測試。
+# 對應 CLAUDE.md「改完要跑」：backend 的 pytest、frontend 的 npx tsc -b 與 npx oxlint。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一個 PR 推新的 commit 時，取消還在跑的舊檢查
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: 前端（tsc、build、oxlint）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      # build = tsc -b && vite build：型別檢查之外，也確認打包得出來
+      - run: npm run build
+      - run: npx oxlint
+
+  database-backend:
+    name: 資料庫與後端（migration、seed、pytest）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # 和本機一樣用台灣時間：SP 以 SYSDATETIME() 判斷「現在」，seed 與測試的時段都相對於今天
+    env:
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v5
+
+      # SA 密碼每次隨機產生，只存在這次執行的環境變數裡，不寫進 repo。
+      # sqlcmd 從 SQLCMDPASSWORD 讀密碼，所以不會出現在命令列或 log。
+      - name: 產生 SQL Server 密碼
+        run: |
+          pw="Ci$(openssl rand -hex 16)!"
+          echo "::add-mask::$pw"
+          echo "SQLCMDPASSWORD=$pw" >> "$GITHUB_ENV"
+
+      # 版本與定序和本機一致（SQL Server 2025、Chinese_Taiwan_Stroke_CI_AS）；
+      # 伺服器定序也要設，temp table / table variable 用的是 tempdb 的定序
+      - name: 啟動 SQL Server
+        run: |
+          docker run -d --name mssql -p 1433:1433 \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_SA_PASSWORD="$SQLCMDPASSWORD" \
+            -e MSSQL_COLLATION=Chinese_Taiwan_Stroke_CI_AS \
+            -e TZ="$TZ" \
+            mcr.microsoft.com/mssql/server:2025-latest
+
+      # pyodbc 需要 ODBC Driver 18；sqlcmd 用 mssql-tools18（支援 -f 65001、-C）
+      - name: 安裝 ODBC Driver 18 與 sqlcmd
+        run: |
+          sudo apt-get update -q
+          if ! apt-cache show msodbcsql18 >/dev/null 2>&1; then
+            curl -sSL -o /tmp/packages-microsoft-prod.deb \
+              "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb"
+            sudo dpkg -i /tmp/packages-microsoft-prod.deb
+            sudo apt-get update -q
+          fi
+          sudo ACCEPT_EULA=Y apt-get install -y -q msodbcsql18 mssql-tools18 unixodbc-dev
+          echo /opt/mssql-tools18/bin >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: 安裝後端套件
+        run: pip install -r backend/requirements.txt
+
+      - name: 等待 SQL Server 啟動
+        run: |
+          for i in $(seq 1 60); do
+            if sqlcmd -S localhost -U sa -C -b -Q "SELECT 1" >/dev/null 2>&1; then
+              echo "SQL Server 已就緒（${i} 次）"; exit 0
+            fi
+            sleep 2
+          done
+          echo "SQL Server 沒有在 120 秒內啟動"; docker logs mssql; exit 1
+
+      # 從空資料庫依序建出所有物件並灌 seed：確認 migration 順序正確、
+      # view / SP 引用的欄位都存在、seed 在最新的 SP 參數下跑得過
+      - name: 建立資料庫並灌 seed
+        shell: pwsh
+        run: ./db/deploy.ps1 -Server localhost -User sa -Seed
+
+      # 再跑一次（不含 V001、不灌 seed）：確認 migration 與 repeatable 都能重複執行
+      - name: 重複執行 migration 與 repeatable
+        shell: pwsh
+        run: ./db/deploy.ps1 -Server localhost -User sa
+
+      - name: pytest
+        working-directory: backend
+        env:
+          REQUIRE_DB: '1'
+          AUTH_MODE: dev
+        run: |
+          export DB_CONNECTION_STRING="Driver={ODBC Driver 18 for SQL Server};Server=localhost;Database=booking_sys;UID=sa;PWD=${SQLCMDPASSWORD};TrustServerCertificate=yes;"
+          python -m pytest -q
+
+      - name: SQL Server log（失敗時）
+        if: failure()
+        run: docker logs mssql 2>&1 | tail -100
