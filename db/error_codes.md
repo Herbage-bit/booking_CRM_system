@@ -53,8 +53,9 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50108 | 操作者不存在或已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
 | 50109 | 該客戶在此時段已有其他預約 | 該客戶（任何一筆購買紀錄）已有非 canceled 的預約與此時段重疊 | transaction 內（鎖客戶：`UPDLOCK`） |
 | 50110 | 治療師在此時段已離職，不能預約 | 時段治療師的 `resigned_on` ≤ 時段 `started_at` 的日期 | transaction 內（鎖時段後讀治療師） |
+| 50111 | 客戶不屬於這個時段的分院，不能預約 | 客戶的 `clinic_visit` 與時段的 `clinic_id` 不同（客戶只能在所屬分院上課，V011） | transaction 內（鎖客戶：`UPDLOCK`） |
 
-檢查順序：50108 → 50101 → 50102 → 50103 → 50110 → 50104 → 50105 → 50106 → 50107 → 50109
+檢查順序：50108 → 50101 → 50102 → 50103 → 50110 → 50104 → 50105 → 50106 → 50107 → 50111 → 50109
 
 50110 與 50003 不同：治療師登記離職後不能再開新時段（50003），但離職日之前已開好的時段照常可以預約；只有離職日當天（含）之後的時段會被 50110 擋下。用鎖住時段後讀到的治療師判斷，因為時段可能被 `usp_reschedule_booking` 改派。
 
@@ -77,8 +78,9 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50209 | 時間與治療師都沒有變動 | 新的治療師、起訖時間與原本完全相同 | transaction 內（鎖時段：`UPDLOCK`） |
 | 50210 | 該治療師在新時段已有其他時段 | 新治療師已有其他非 canceled 的時段與新時段重疊（排除這筆本身） | transaction 內（`UPDLOCK, HOLDLOCK`） |
 | 50211 | 該客戶在新時段已有其他預約 | 僅 booked：該客戶（任何一筆購買紀錄）已有其他非 canceled 的預約與新時段重疊 | transaction 內（鎖客戶：`UPDLOCK`） |
+| 50212 | 已預約的時段只能改給客戶所屬分院的治療師 | 僅 booked：新治療師目前的分院與客戶的 `clinic_visit` 不同（V011）；空時段可以改派到任何分院 | transaction 內（鎖客戶：`UPDLOCK`） |
 
-檢查順序：50201 → 50202 → 50203 → 50204 → 50205 → 50206 → 50207 → 50208 → 50209 → 50210 → 50211
+檢查順序：50201 → 50202 → 50203 → 50204 → 50205 → 50206 → 50207 → 50208 → 50209 → 50210 → 50212 → 50211
 
 鎖的順序：時段（booking）→ 客戶（client）。客戶由原本的購買紀錄取得，不由外部傳入。兩項重疊檢查都要排除這筆時段本身，否則時間只挪一點就會撞到自己。
 
@@ -121,8 +123,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 | 原狀態 | 改為 | 取消者 | 結果 |
 |---|---|---|---|
-| booked | canceled | client | 原時段取消，同時段重新開放一個 pending（`@new_booking_id` 回傳新編號） |
-| pending / booked | canceled | employee | 只取消，不重新開放 |
+| booked | pending | client | 客戶取消：同一列回到 pending，時段重新開放（`@status` 傳 canceled，`@canceled_by` 傳 client） |
+| pending / booked | canceled | employee | 員工取消：只取消，不重新開放 |
 | booked | completed | — | 記完課時間 |
 | booked | no_show | — | 記爽約 |
 
@@ -139,11 +141,11 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50505 | 初診日不可早於出生日 | `@first_visit_on` < `@birth_on` | transaction 前 |
 | 50506 | 分院不存在 | `@clinic_visit` 不存在 | transaction 前 |
 | 50507 | 分院已停業 | `@clinic_visit` 的 `closed_on` 不為 NULL | transaction 前 |
-| 50508 | 電話號碼已有其他客戶使用 | 已有客戶的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone` 只鎖該號碼） |
+| 50508 | 同分院已有其他客戶使用這個電話號碼 | 同一分院（`@clinic_visit`）已有客戶的 `phone` 等於 `@phone`；不同分院可以相同（V011） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone_clinic_visit` 只鎖該號碼） |
 
 檢查順序：50501 → 50502 → 50503 → 50504 → 50505 → 50506 → 50507 → 50508
 
-`@client_name`、`@phone` 會先去掉前後空白，空字串存成 NULL；沒留電話（NULL）的客戶不檢查重複。電話要唯一，是因為客戶綁定 LINE 時以手機號碼找人。資料庫另有 filtered unique index `uq_client_phone`（V008）保底；SP 先檢查，是為了回傳 50508 / 50609 的中文訊息，而不是 2601。這個索引也讓 `HOLDLOCK` 只鎖住該號碼的範圍；沒有索引時會掃整張 `client`、鎖住每一列，不但擋住所有客戶的預約，兩個 `usp_update_client` 同時執行還會 deadlock。
+`@client_name`、`@phone` 會先去掉前後空白，空字串存成 NULL；沒留電話（NULL）的客戶不檢查重複。電話在同一分院內要唯一，是因為客戶綁定 LINE 時以手機號碼找人；客戶資料依分院隔離，同一個人在別的分院另建一筆時電話相同，所以不同分院可以重複（V011）。資料庫另有 filtered unique index `uq_client_phone_clinic_visit`（V011，取代 V008 的 `uq_client_phone`）保底；SP 先檢查，是為了回傳 50508 / 50609 的中文訊息，而不是 2601。這個索引也讓 `HOLDLOCK` 只鎖住該號碼的範圍；沒有索引時會掃整張 `client`、鎖住每一列，不但擋住所有客戶的預約，兩個 `usp_update_client` 同時執行還會 deadlock。
 
 50507 與 50003 相同：分院只要登記了停業日（即使還沒到），就不再接受新客戶建檔。
 
@@ -158,16 +160,16 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50603 | 出生日不可晚於今天 | `@birth_on` 為 NULL 或晚於今天 | transaction 前 |
 | 50604 | 初診日不可晚於今天 | `@first_visit_on` 為 NULL 或晚於今天 | transaction 前 |
 | 50605 | 初診日不可早於出生日 | `@first_visit_on` < `@birth_on` | transaction 前 |
-| 50606 | 分院不存在 | `@clinic_visit` 不存在 | transaction 前 |
+| 50606 | 分院不存在 | **V011 起不再使用**（拿掉 `@clinic_visit`，客戶分院不能改） | — |
 | 50607 | 客戶不存在 | `@client_id` 不存在 | transaction 內（鎖客戶：`UPDLOCK`） |
-| 50608 | 分院已停業 | `@clinic_visit` 與原本的分院不同，且新分院的 `closed_on` 不為 NULL | transaction 內（鎖客戶：`UPDLOCK`） |
-| 50609 | 電話號碼已有其他客戶使用 | 其他客戶（排除自己）的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone` 只鎖該號碼） |
+| 50608 | 分院已停業 | **V011 起不再使用**（同上） | — |
+| 50609 | 同分院已有其他客戶使用這個電話號碼 | 同分院的其他客戶（排除自己）的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone_clinic_visit` 只鎖該號碼與分院） |
 
-檢查順序：50601 → 50602 → 50603 → 50604 → 50605 → 50606 → 50607 → 50608 → 50609
+檢查順序：50601 → 50602 → 50603 → 50604 → 50605 → 50607 → 50609
 
 整筆覆蓋：每個欄位都要傳目前的值，NULL 不代表「不改」。`@phone` 傳 NULL 或空白就是清掉電話；`@first_visit_on` 與新增時不同，不會預設為今天，避免覆蓋掉原本的初診日。
 
-50608 只擋「換到」停業的分院：原分院停業後，仍可修改這位客戶的其他資料（`@clinic_visit` 傳原本的值）。
+不能修改所屬分院（V011）：客戶資料依分院隔離，要去別的分院就在那間分院以 `usp_add_client` 另建一筆。原分院停業後，仍可修改這位客戶的其他資料。
 
 不修改 `position_id`（固定為 3）與 `line_id`（由客戶綁定 LINE 時寫入）。
 
@@ -216,4 +218,4 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 515 | 欄位不可為 NULL | 參數傳 NULL，寫入 `NOT NULL` 欄位 |
 | 547 | 違反 CHECK 或 FOREIGN KEY constraint | 錯誤訊息內含 constraint 名稱，例如 `ck_booking_status_purchased` |
 | 1205 | Deadlock，交易被選為犧牲者 | 可重試整個交易 |
-| 2601 | 違反唯一索引 | 繞過 SP 寫入重複的值，例如 `uq_client_phone`、`uq_client_line_id` |
+| 2601 | 違反唯一索引 | 繞過 SP 寫入重複的值，例如 `uq_client_phone_clinic_visit`、`uq_client_line_id_clinic_visit` |

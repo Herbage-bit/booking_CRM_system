@@ -48,13 +48,15 @@ BEGIN
 
 	BEGIN TRY
 		BEGIN TRAN;
-			-- HOLDLOCK 鎖住查詢範圍，避免兩個同時建檔的請求都通過檢查
+			-- 電話只在同一分院內不可重複：同一個人到別的分院會另建一筆 client（V011）。
+			-- HOLDLOCK 鎖住查詢範圍（經 uq_client_phone_clinic_visit 只鎖這個號碼 + 分院），避免兩個同時建檔的請求都通過檢查
 			IF @phone IS NOT NULL AND EXISTS (
 				SELECT 1
 				FROM dbo.client WITH (UPDLOCK, HOLDLOCK)
 				WHERE phone = @phone
+				  AND clinic_visit = @clinic_visit
 			)
-				THROW 50508, N'電話號碼已有其他客戶使用', 1;
+				THROW 50508, N'同分院已有其他客戶使用這個電話號碼', 1;
 
 			INSERT dbo.client (client_name, clinic_visit, position_id, phone, sex, birth_on, first_visit_on)
 			VALUES (@client_name, @clinic_visit, 3, @phone, @sex, @birth_on, @first_visit_on);	-- position_id 3 = 客戶

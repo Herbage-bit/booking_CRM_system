@@ -2,6 +2,14 @@
 
 結訓專題。前端 React/Vite、後端 Python FastAPI、資料庫 SQL Server，Docker 部署到 AWS。整體規劃見 `blueprint_revised.md`。
 
+## 前後端
+
+- 規劃、API 清單、畫面設計與改動紀錄：`system_layout.md`。改了前後端就更新它的第 6 節（步驟狀態）與第 8 節（改動紀錄）；API 有增減就更新 4-4。
+- `backend/`：FastAPI + pyodbc，不用 ORM。讀取只查 view / function，寫入只呼叫 SP（`app/db.py` 的 `run`、`call_procedure`），參數一律用 `?` 綁定。SP 的錯誤代碼對應 HTTP 狀態在 `app/errors.py`。
+- `frontend/`：React + Vite + TypeScript + Ant Design。API 呼叫集中在 `src/api/`；時間一律送本地時間、不帶時區（`src/lib/dayjs.ts` 的 `toApi`）。
+- 目前操作者：登入完成前，`AUTH_MODE=dev` 時從 header `X-Dev-Employee-Id` 讀（`app/deps.py`），正式環境不可設為 dev。
+- 改完要跑：`backend` 的 pytest、`frontend` 的 `npx tsc -b` 與 `npx oxlint`。
+
 ## 資料庫
 
 - 資料庫 `booking_sys`，物件一律放 `dbo`。
@@ -13,6 +21,8 @@
 - `db/migration/V###_<說明>.sql`：表格、欄位、constraint、索引的變更，依版號順序執行。已套用的 migration 不要改，要調整就新增下一版。
 - `db/repeatable/stored_procedures/usp_*.sql`、`db/repeatable/views/vw_*.sql`、`db/repeatable/functions/fn_*.sql`：用 `CREATE OR ALTER`，可重複執行。migration 動到它們引用的欄位時，要記得重建。部署順序：functions → views → stored_procedures（view 會引用 function）。
 - function 一律用 inline table-valued function，不加 `WITH SCHEMABINDING`；只放 SP 與報表共用的規則。只是篩選條件的查詢用 view，由後端組 WHERE。
+- `db/seed/seed_mock_data.sql`：開發用 mock data，只能在空資料庫執行；`db/seed/reset_mock_data.sql` 清空資料（只限本機）。schema 或 SP 參數改了，要確認 seed 還跑得過。
+- 用 sqlcmd 執行一律加 `-I -f 65001`：`-I` 讓 `QUOTED_IDENTIFIER` 為 ON（`client` 有 filtered index，寫入時必須 ON，建立 view / SP 時也會記住這個設定）；`-f 65001` 以 UTF-8 讀檔，否則中文註解會被當成 cp950 讀錯。
 
 ### 改 schema 時
 
@@ -20,7 +30,8 @@
 2. 新增欄位和引用它的 constraint 要分在不同的 `GO` 批次。
 3. 加 constraint 前，先回填舊資料，讓舊資料符合新規則。
 4. 新的表格與欄位要寫 `MS_Description`；已存在就 update，否則 add（參考 V004 的寫法）。
-5. 同步更新文件（**表格、欄位、constraint、view、SP、function 有任何變動都要做**，不能只改 SQL）：
+5. 新增欄位時，判斷要不要加進對應的基本資料 view（`vw_*_details`）。view 欄位逐一列出、不用 `SELECT *`；敏感欄位（例如 `password_hash`、`line_id`）不放。
+6. 同步更新文件（**表格、欄位、constraint、view、SP、function 有任何變動都要做**，不能只改 SQL）：
    - `db/schema.md`
    - `blueprint_revised.md` 的「4. 資料庫設計」：ER 圖欄位與型態、設計說明、view / function / SP 清單
    - 有新的錯誤代碼就更新 `db/error_codes.md`
@@ -40,4 +51,4 @@
 - 開頭 `SET NOCOUNT ON; SET XACT_ABORT ON;`。不需查表或不需鎖的檢查放在 transaction 前；需要鎖的放在 `BEGIN TRY / BEGIN TRAN` 內，`CATCH` 裡先 `ROLLBACK` 再 `THROW`。
 - 錯誤用 `THROW <代碼>, N'<訊息>', 1`，每支 SP 從 `db/error_codes.md` 分配一個 100 碼的區段；代碼不可重複使用。
 - 同時鎖多張表時，順序一律 `booking` → `client_purchased` → `client`，避免 deadlock。
-- 不刪除 booking：取消（包括撤掉沒人預約的空時段）一律改成 `canceled`。
+- 不刪除 booking，一個時段只有一列：員工取消（包括撤掉沒人預約的空時段）改成 `canceled`；客戶取消把同一列改回 `pending`（清掉 `purchased_id`、`booked_at`），取消紀錄只在 `booking_log`（那筆 log 的 `purchased_id` 記被取消的購買紀錄）。

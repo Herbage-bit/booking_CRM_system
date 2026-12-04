@@ -4,6 +4,7 @@ GO
 -- 修改時段：更改起訖時間與上課治療師。
 --   pending（空時段）與 booked（已預約）都可以改；已預約的時段客戶與購買紀錄不變。
 --   換療程用 usp_change_booking_purchase；換客戶要先取消再重新預約。
+--   已預約的時段只能改給客戶所屬分院的治療師（客戶只能在所屬分院上課）；空時段可以改派到任何分院。
 CREATE OR ALTER PROCEDURE dbo.usp_reschedule_booking
 	@operator INT,
 	@booking_id BIGINT,
@@ -26,7 +27,8 @@ AS
 		@purchased_id BIGINT,
 		@clinic_id INT,
 		@client_id INT,
-		@client_lock INT;
+		@client_lock INT,
+		@client_clinic INT;
 
 	--- 操作者檢查（不需鎖，先擋）---
 	IF NOT EXISTS (
@@ -111,9 +113,13 @@ AS
 			WHERE purchased_id = @purchased_id;
 
 			-- 鎖客戶這一列，與 usp_booking_client 一樣讓同一位客戶的操作依序執行
-			SELECT @client_lock = client_id
+			SELECT @client_lock = client_id, @client_clinic = clinic_visit
 			FROM dbo.client WITH (UPDLOCK)
 			WHERE client_id = @client_id;
+
+			-- 改派到其他分院的治療師時，時段的分院會跟著換；已預約的客戶不能跟著跨分院
+			IF @client_clinic <> @clinic_id
+				THROW 50212, N'已預約的時段只能改給客戶所屬分院的治療師', 1;
 
 			IF EXISTS (
 				SELECT 1

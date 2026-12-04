@@ -22,6 +22,7 @@ AS
 	@clinic_id INT,
 	@owner_id INT,
 	@client_lock INT,
+	@client_clinic INT,
 	@refund_at DATETIME2(3),
 	@session_count INT,
 	@used_count INT;
@@ -76,9 +77,13 @@ AS
 		--- 客戶時段重疊檢查 ---
 		-- 鎖客戶這一列，讓同一位客戶的預約依序執行。
 		-- 只鎖購買紀錄不夠：客戶有多筆購買紀錄時，兩個同時進來的預約會鎖到不同列而互不阻擋。
-		SELECT @client_lock = client_id
+		SELECT @client_lock = client_id, @client_clinic = clinic_visit
 		FROM dbo.client WITH (UPDLOCK)
 		WHERE client_id = @client_id;
+
+		--- 分院檢查：客戶只能在所屬分院上課（V011；要去別的分院，在那間分院另建 client）---
+		IF @client_clinic <> @clinic_id
+			THROW 50111, N'客戶不屬於這個時段的分院，不能預約', 1;
 
 		IF EXISTS (
 			SELECT 1
