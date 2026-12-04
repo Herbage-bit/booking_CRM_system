@@ -32,7 +32,7 @@ tibame_finalProject/
 │  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
 │  │  └─ routers/            masters、bookings、clients（之後加 purchases、reports）
 │  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
-│  ├─ requirements.txt
+│  ├─ requirements.txt       全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
 │  └─ .env.example           範本；.env 不進 git
 ├─ frontend/                 React + Vite + TypeScript
 │  ├─ src/
@@ -246,3 +246,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-03 | 拿掉日曆的「顯示已取消」開關與圖例；日曆查詢改在後端排除 canceled（`GET /bookings?status=…`） |
 | 2026-12-03 | 客戶依分院隔離（DB V011）：電話、LINE 改為同分院內不重複，客戶分院建檔後不能改，約課與改派已預約的時段要符合客戶所屬分院（50111、50212）。後端：預約多回傳 `client_clinic_id`、`client_clinic_name`。前端：約課只搜尋時段所在分院的客戶；改期已預約的時段只列客戶所屬分院的治療師。seed 新增客戶 31（客戶 1 到台中重新建檔，同電話）。pytest 新增 4 個 |
 | 2026-12-04 | 新增 CI（GitHub Actions）：前端 build + oxlint；SQL Server 容器從空資料庫跑 migration、repeatable、seed，再重跑 repeatable 與這個 PR 的 migration 驗證可重複執行，最後跑 pytest。新增 `db/deploy.ps1`（本機與 CI 共用的部署腳本）；pytest 設 `REQUIRE_DB=1` 時連不上資料庫算失敗 |
+| 2026-12-04 | `backend/requirements.txt` 鎖定版本（直接與間接依賴共 30 個，與本機 venv 相同），避免套件出新版讓 CI 突然失敗 |
