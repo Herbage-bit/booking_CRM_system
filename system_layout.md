@@ -32,7 +32,7 @@ tibame_finalProject/
 │  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
 │  │  └─ routers/            masters、bookings、clients（之後加 purchases、reports）
 │  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
-│  ├─ requirements.txt
+│  ├─ requirements.txt       全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
 │  └─ .env.example           範本；.env 不進 git
 ├─ frontend/                 React + Vite + TypeScript
 │  ├─ src/
@@ -45,6 +45,8 @@ tibame_finalProject/
 │  │  ├─ App.tsx             版面（選單、分院切換、操作者切換）與路由
 │  │  └─ main.tsx
 │  └─ vite.config.ts         開發時 /api 代理到後端 :8000
+├─ db/deploy.ps1             依部署順序建資料庫（migration → functions → views → SP，可加 seed），本機與 CI 共用
+├─ .github/workflows/ci.yml  PR 檢查：前端 build + oxlint；SQL Server 容器從空資料庫建 schema、灌 seed、跑 pytest
 ├─ .claude/launch.json       預覽用的啟動設定（前端、後端）
 └─ .gitignore                新增：.venv、node_modules、.env、dist 等
 ```
@@ -182,6 +184,7 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 | 5 | 客戶 CRM：列表、建檔、修改、購課、退費、預約紀錄 | ⬜ |
 | 6 | 報表：業績、續課率 | ⬜ |
 | 7 | 收尾：pytest、完整流程驗證、重灌 seed、更新文件 | 日曆部分 ✅ |
+| 8 | CI：GitHub Actions 在 PR 與 main 上跑前端檢查、從空資料庫建 schema + seed + pytest | ✅ |
 
 ### 本機啟動
 
@@ -198,7 +201,17 @@ npm --prefix frontend run dev        # http://localhost:5173
 
 # 測試
 cd backend; .venv\Scripts\python.exe -m pytest
+
+# 重建所有 function / view / SP（改了 repeatable 之後）
+./db/deploy.ps1
+# 套用新的 migration，再重建 function / view / SP
+./db/deploy.ps1 -Migrations V012_xxx.sql
 ```
+
+**CI**（`.github/workflows/ci.yml`，PR 到 main 與 push main 時執行）：
+- 前端：`npm ci` → `npm run build`（`tsc -b` + `vite build`）→ `npx oxlint`。
+- 資料庫與後端：起 SQL Server 2025 容器（定序 `Chinese_Taiwan_Stroke_CI_AS`、時區台北），以 `db/deploy.ps1 -Seed` 從空資料庫建出全部物件並灌 seed；再跑一次，重建所有 repeatable 並重跑這個 PR 新增或修改的 migration，確認可重複執行；最後跑 pytest。舊的 migration 不整批重跑（例如 V002 引用的 `booking.operator` 在 V005 已刪除）。SA 密碼每次隨機產生，不進 repo。
+- pytest 在 CI 設 `REQUIRE_DB=1`：連不上資料庫算失敗，不會因為全部略過而顯示通過。
 
 API 文件：後端啟動後開 `http://localhost:8000/docs`。
 
@@ -232,3 +245,5 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-03 | 側邊欄可收合（頂端列左邊按鈕，收合只留圖示，狀態存 localStorage），選單字放大到 16px、項目高 48px；系統名稱前加圖示，側邊欄加寬到 240px |
 | 2026-12-03 | 拿掉日曆的「顯示已取消」開關與圖例；日曆查詢改在後端排除 canceled（`GET /bookings?status=…`） |
 | 2026-12-03 | 客戶依分院隔離（DB V011）：電話、LINE 改為同分院內不重複，客戶分院建檔後不能改，約課與改派已預約的時段要符合客戶所屬分院（50111、50212）。後端：預約多回傳 `client_clinic_id`、`client_clinic_name`。前端：約課只搜尋時段所在分院的客戶；改期已預約的時段只列客戶所屬分院的治療師。seed 新增客戶 31（客戶 1 到台中重新建檔，同電話）。pytest 新增 4 個 |
+| 2026-12-04 | 新增 CI（GitHub Actions）：前端 build + oxlint；SQL Server 容器從空資料庫跑 migration、repeatable、seed，再重跑 repeatable 與這個 PR 的 migration 驗證可重複執行，最後跑 pytest。新增 `db/deploy.ps1`（本機與 CI 共用的部署腳本）；pytest 設 `REQUIRE_DB=1` 時連不上資料庫算失敗 |
+| 2026-12-04 | `backend/requirements.txt` 鎖定版本（直接與間接依賴共 30 個，與本機 venv 相同），避免套件出新版讓 CI 突然失敗 |
