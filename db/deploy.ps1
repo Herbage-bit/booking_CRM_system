@@ -10,12 +10,17 @@
 	  -f 65001 以 UTF-8 讀檔；-C 信任伺服器憑證（本機與 CI 都是自簽憑證）。
 	- migration 依檔名（V###）排序。view 依檔名排序即可：vw_employee_performance_detail 引用
 	  vw_booking_detail，字母順序在後；之後新增 view 若引用排在後面的 view，要調整這裡。
-	- 已套用的 migration 會再跑一次：除 V001 外都寫成可重複執行，但 V001 會 DROP 重建所有表格，
-	  所以對已有資料的資料庫不要加 -IncludeV001（預設只在資料庫是新建的時候才跑 V001）。
+	- 資料庫是新建的：依序跑全部 migration。
+	  資料庫已存在：只跑 -Migrations 指定的檔案（通常是新加的那一版）。舊的 migration 不能整批重跑：
+	  V001 會 DROP 重建所有表格，較早的版本也會引用後來被刪掉的欄位（例如 V002 的 booking.operator 在 V005 刪除）。
 
 .EXAMPLE
-	# 本機（Windows 驗證）：重建所有 view / function / SP
-	./db/deploy.ps1 -SkipMigrations
+	# 本機（Windows 驗證）：重建所有 function / view / SP
+	./db/deploy.ps1
+
+.EXAMPLE
+	# 本機：套用新的 migration，再重建 function / view / SP
+	./db/deploy.ps1 -Migrations V012_xxx.sql
 
 .EXAMPLE
 	# CI：SQL 驗證，密碼放在環境變數 SQLCMDPASSWORD（sqlcmd 會自己讀，不出現在命令列）
@@ -26,8 +31,8 @@ param(
 	[string]$Server = 'localhost',
 	# 不給就用 Windows 驗證（-E）；給了就用 SQL 驗證，密碼從環境變數 SQLCMDPASSWORD 讀
 	[string]$User,
-	[switch]$SkipMigrations,
-	[switch]$IncludeV001,
+	# 資料庫已存在時要跑的 migration 檔名（例如 V012_xxx.sql）；新建的資料庫一律跑全部
+	[string[]]$Migrations = @(),
 	[switch]$Seed
 )
 
@@ -62,16 +67,18 @@ if ((Invoke-SqlQuery "SELECT CASE WHEN DB_ID(N'$database') IS NULL THEN 0 ELSE 1
 	Write-Host '  新建資料庫'
 }
 
-if (-not $SkipMigrations) {
-	Write-Host '== migration'
-	foreach ($f in Get-SqlFiles 'migration' 'V*.sql') {
-		if ($f.Name -like 'V001_*' -and -not ($created -or $IncludeV001)) {
-			Write-Host "  略過 $($f.Name)（會 DROP 重建所有表格；資料庫是新建的或加 -IncludeV001 才跑）"
-			continue
-		}
-		Invoke-SqlFile $f.FullName
-	}
+$names = @($Migrations | ForEach-Object { Split-Path $_ -Leaf })
+if ($names | Where-Object { $_ -like 'V001_*' }) {
+	throw 'V001 會 DROP 重建所有表格，不能用 -Migrations 對已存在的資料庫執行'
 }
+$all = @(Get-SqlFiles 'migration' 'V*.sql')
+$missing = @($names | Where-Object { $all.Name -notcontains $_ })
+if ($missing.Count -gt 0) { throw "找不到 migration：$($missing -join '、')" }
+$toRun = if ($created) { $all } else { @($all | Where-Object { $names -contains $_.Name }) }
+
+Write-Host '== migration'
+if ($toRun.Count -eq 0) { Write-Host '  （資料庫已存在，沒有指定 -Migrations，略過）' }
+foreach ($f in $toRun) { Invoke-SqlFile $f.FullName }
 
 Write-Host '== functions'
 foreach ($f in Get-SqlFiles 'repeatable/functions' 'fn_*.sql') { Invoke-SqlFile $f.FullName }

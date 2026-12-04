@@ -203,12 +203,14 @@ npm --prefix frontend run dev        # http://localhost:5173
 cd backend; .venv\Scripts\python.exe -m pytest
 
 # 重建所有 function / view / SP（改了 repeatable 之後）
-./db/deploy.ps1 -SkipMigrations
+./db/deploy.ps1
+# 套用新的 migration，再重建 function / view / SP
+./db/deploy.ps1 -Migrations V012_xxx.sql
 ```
 
 **CI**（`.github/workflows/ci.yml`，PR 到 main 與 push main 時執行）：
 - 前端：`npm ci` → `npm run build`（`tsc -b` + `vite build`）→ `npx oxlint`。
-- 資料庫與後端：起 SQL Server 2025 容器（定序 `Chinese_Taiwan_Stroke_CI_AS`、時區台北），以 `db/deploy.ps1 -Seed` 從空資料庫建出全部物件並灌 seed，再跑一次確認可重複執行，最後跑 pytest。SA 密碼每次隨機產生，不進 repo。
+- 資料庫與後端：起 SQL Server 2025 容器（定序 `Chinese_Taiwan_Stroke_CI_AS`、時區台北），以 `db/deploy.ps1 -Seed` 從空資料庫建出全部物件並灌 seed；再跑一次，重建所有 repeatable 並重跑這個 PR 新增或修改的 migration，確認可重複執行；最後跑 pytest。舊的 migration 不整批重跑（例如 V002 引用的 `booking.operator` 在 V005 已刪除）。SA 密碼每次隨機產生，不進 repo。
 - pytest 在 CI 設 `REQUIRE_DB=1`：連不上資料庫算失敗，不會因為全部略過而顯示通過。
 
 API 文件：後端啟動後開 `http://localhost:8000/docs`。
@@ -243,4 +245,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-03 | 側邊欄可收合（頂端列左邊按鈕，收合只留圖示，狀態存 localStorage），選單字放大到 16px、項目高 48px；系統名稱前加圖示，側邊欄加寬到 240px |
 | 2026-12-03 | 拿掉日曆的「顯示已取消」開關與圖例；日曆查詢改在後端排除 canceled（`GET /bookings?status=…`） |
 | 2026-12-03 | 客戶依分院隔離（DB V011）：電話、LINE 改為同分院內不重複，客戶分院建檔後不能改，約課與改派已預約的時段要符合客戶所屬分院（50111、50212）。後端：預約多回傳 `client_clinic_id`、`client_clinic_name`。前端：約課只搜尋時段所在分院的客戶；改期已預約的時段只列客戶所屬分院的治療師。seed 新增客戶 31（客戶 1 到台中重新建檔，同電話）。pytest 新增 4 個 |
-| 2026-12-04 | 新增 CI（GitHub Actions）：前端 build + oxlint；SQL Server 容器從空資料庫跑 migration、repeatable、seed，再重跑一次驗證可重複執行，最後跑 pytest。新增 `db/deploy.ps1`（本機與 CI 共用的部署腳本）；pytest 設 `REQUIRE_DB=1` 時連不上資料庫算失敗 |
+| 2026-12-04 | 新增 CI（GitHub Actions）：前端 build + oxlint；SQL Server 容器從空資料庫跑 migration、repeatable、seed，再重跑 repeatable 與這個 PR 的 migration 驗證可重複執行，最後跑 pytest。新增 `db/deploy.ps1`（本機與 CI 共用的部署腳本）；pytest 設 `REQUIRE_DB=1` 時連不上資料庫算失敗 |

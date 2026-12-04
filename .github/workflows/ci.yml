@@ -48,6 +48,9 @@ jobs:
       TZ: Asia/Taipei
     steps:
       - uses: actions/checkout@v5
+        with:
+          # 要和 base branch 比對，找出這個 PR 改了哪些 migration
+          fetch-depth: 0
 
       # SA 密碼每次隨機產生，只存在這次執行的環境變數裡，不寫進 repo。
       # sqlcmd 從 SQLCMDPASSWORD 讀密碼，所以不會出現在命令列或 log。
@@ -106,10 +109,21 @@ jobs:
         shell: pwsh
         run: ./db/deploy.ps1 -Server localhost -User sa -Seed
 
-      # 再跑一次（不含 V001、不灌 seed）：確認 migration 與 repeatable 都能重複執行
-      - name: 重複執行 migration 與 repeatable
+      # 在已有資料的資料庫上再跑一次：repeatable 全部重建，migration 只重跑這個 PR 新增或修改的版本，
+      # 確認新的 migration 可以重複執行（CLAUDE.md 的規則）。舊的 migration 不會整批重跑：
+      # 較早的版本會引用後來被刪掉的欄位，本來就不能在現在的 schema 上再跑。
+      - name: 重複執行（repeatable 與這個 PR 的 migration）
         shell: pwsh
-        run: ./db/deploy.ps1 -Server localhost -User sa
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          $changed = @()
+          if ($env:BASE_REF) {
+            $changed = @(git diff --name-only --diff-filter=AM "origin/$env:BASE_REF...HEAD" -- 'db/migration/V*.sql')
+            if ($LASTEXITCODE -ne 0) { throw 'git diff 失敗' }
+          }
+          Write-Host "這個 PR 的 migration：$(if ($changed) { $changed -join '、' } else { '（無）' })"
+          ./db/deploy.ps1 -Server localhost -User sa -Migrations $changed
 
       - name: pytest
         working-directory: backend
