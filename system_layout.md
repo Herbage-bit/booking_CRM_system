@@ -30,7 +30,7 @@ tibame_finalProject/
 │  │  ├─ errors.py           SP 錯誤代碼 → HTTP 回應
 │  │  ├─ deps.py             目前操作者（開發模式讀 header；之後換 JWT）
 │  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
-│  │  └─ routers/            masters、bookings、clients（之後加 purchases、reports）
+│  │  └─ routers/            masters、bookings、clients、purchases（退費）、reports
 │  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
 │  ├─ requirements.txt       全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
 │  └─ .env.example           範本；.env 不進 git
@@ -38,10 +38,11 @@ tibame_finalProject/
 │  ├─ src/
 │  │  ├─ api/                client.ts（fetch 包裝、錯誤）、types.ts、queries.ts（TanStack Query hooks）
 │  │  ├─ context/            AppSettings：目前分院、目前操作者（存 localStorage）
-│  │  ├─ lib/                dayjs 設定（週一開始、API 時間格式）、bookingRules（按鈕何時可按）
-│  │  ├─ pages/              CalendarPage（之後加 Clients、ClientDetail、Reports）
+│  │  ├─ lib/                dayjs 設定（週一開始、API 時間格式）、bookingRules（按鈕何時可按）、labels（性別、金額格式）
+│  │  ├─ pages/              CalendarPage、ClientsPage、ClientDetailPage、ReportsPage（圖表用 Recharts）
 │  │  ├─ components/         BookingDrawer、CreateSlotModal、BookModal、RescheduleModal、
-│  │  │                      ChangePurchaseModal、ReasonModal、BookingHistory、ClientSelect、PurchasePicker
+│  │  │                      ChangePurchaseModal、ReasonModal、BookingHistory、ClientSelect、PurchasePicker、
+│  │  │                      ClientFormModal（新增 / 編輯客戶）、PurchaseModal（購課）
 │  │  ├─ App.tsx             版面（選單、分院切換、操作者切換）與路由
 │  │  └─ main.tsx
 │  └─ vite.config.ts         開發時 /api 代理到後端 :8000
@@ -103,7 +104,7 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 
 ### 4-4. API 清單
 
-全部以 `/api` 開頭。第一階段已完成的標 ✅，其餘在 CRM、報表階段實作。另有 `GET /health`（檢查資料庫連線）。
+全部以 `/api` 開頭。已完成的標 ✅。另有 `GET /health`（檢查資料庫連線）。
 
 | Method | 路徑 | 對應 DB 物件 | 說明 |
 |---|---|---|---|
@@ -119,15 +120,16 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 | POST | `/bookings/{id}/status` | `usp_change_status` | 完課、爽約、取消（client / employee）；回傳 `{ booking }` | ✅
 | GET | `/bookings/{id}` | `vw_booking_detail` | 單筆預約（詳情抽屜用） ✅ |
 | GET | `/bookings/{id}/logs` | `vw_booking_log_detail` | 操作歷程 | ✅
-| GET | `/clients` | `vw_client_details` | `?q`（姓名或電話）、`clinic_id`（約課時一定帶時段的分院；客戶依分院隔離）、`limit`（預設 20，最多 100） | ✅
+| GET | `/clients` | `vw_client_details` | `?q`（姓名、電話或 email）、`clinic_id`（約課時一定帶時段的分院；客戶依分院隔離）、`limit`（預設 20，最多 100） | ✅
 | GET | `/clients/{id}` | `vw_client_details` | | ✅
-| POST | `/clients` | `usp_add_client` | |
-| PUT | `/clients/{id}` | `usp_update_client` | |
+| POST | `/clients` | `usp_add_client` | 建檔；分院 = `clinic_visit`，建檔後不能改；回傳新客戶 | ✅
+| PUT | `/clients/{id}` | `usp_update_client` | 整筆覆蓋（phone、email 傳 null 就是清掉） | ✅
 | GET | `/clients/{id}/purchases` | `vw_client_purchased` | `?usable=true`：未退費且有剩餘堂數（約課時選療程用） | ✅
-| POST | `/clients/{id}/purchases` | `usp_purchase_course` | 購課 |
-| POST | `/purchases/{id}/refund` | `usp_refund` | 退費 |
-| GET | `/reports/performance` | `vw_employee_performance_detail` | `?from&to&clinic_id&employee_id&group_by=employee\|clinic\|therapy\|day` |
-| GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id`；不帶 employee_id 時另外回傳每位治療師的續課率 |
+| POST | `/clients/{id}/purchases` | `usp_purchase_course` | 購課；回傳新的購買紀錄 | ✅
+| GET | `/clients/{id}/bookings` | `vw_booking_detail`、`vw_booking_log_detail` | 客戶頁的預約紀錄：`bookings`（這位客戶的所有時段，新到舊）與 `client_cancels`（客戶取消的 log；取消後時段已回到 pending、不再屬於這位客戶） | ✅
+| POST | `/purchases/{id}/refund` | `usp_refund` | 退費（`refund_reason` 選填，最多 100 字）；回傳更新後的購買紀錄 | ✅
+| GET | `/reports/performance` | `vw_employee_performance_detail` | `?from&to`（必填，前含後不含，最多 366 天）、`clinic_id`、`employee_id`、`group_by=employee\|clinic\|therapy\|day`；回傳每組堂數、營收、抽成與合計。分組欄位只從後端的白名單組 SQL | ✅
+| GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id&clinic_id`；不帶 employee_id 時另外回傳 `by_employee`（每位治療師，`CROSS APPLY fn_rebuy_rate`；`clinic_id` 篩治療師目前的分院） | ✅
 
 ---
 
@@ -161,13 +163,18 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 
 ### 5-3. 客戶
 
-- 列表：搜尋姓名 / 電話、篩分院，顯示 LINE 綁定狀態。新增客戶。
-- 客戶頁：基本資料（可編輯）、購買紀錄（已用 / 剩餘堂數、退費）、購課、預約紀錄（過去與未來）。
+- 列表（`/clients`）：只列頂端選的分院的客戶（客戶依分院隔離），搜尋姓名、電話、email（輸入停 300ms 才查），最多 100 筆；顯示性別、年齡、初診日、LINE 綁定狀態。點一列進客戶頁。新增客戶的分院 = 目前分院。
+- 新增 / 編輯對話框：姓名、電話、性別、email、生日、初診日（不可早於生日、不可晚於今天）；email 只擋明顯打錯的格式，與 SP 檢查一致；重複電話、email 由 SP 擋下並顯示訊息。
+- 客戶頁（`/clients/:id`）：
+  - 基本資料（可編輯）。
+  - 購買紀錄：療程、購買時間、已用 / 總堂數、剩餘、狀態（使用中、已用完、已退費；已退費滑鼠移上去看時間與原因）。購買療程只列販售中的療程，顯示堂數、價格、單堂價。退費要填（選填）原因；還有已預約的時段時 SP 擋下（50804）並顯示原因。
+  - 預約紀錄分兩頁：「預約」是這位客戶的所有時段（新到舊，`canceled` 在這裡一定是治療師取消），點一列開和日曆相同的詳情抽屜，可直接完課、取消等；「客戶取消」列出原時段、取消時間、操作者、原因。
 
 ### 5-4. 報表
 
-- 業績：期間、分院、治療師篩選；依治療師 / 療程 / 日期彙總堂數與抽成，長條圖 + 表格。
-- 續課率：截止日，整體與各治療師。
+- 業績：期間（預設本月，快速選本月 / 上月 / 近 30 天 / 今年，最多 366 天）、分院、治療師（含已離職）篩選；依治療師 / 分院 / 療程 / 日期分組。上方三個數字是合計（抽成、營收、堂數）；長條圖一次只畫一個指標（可切換，單一 y 軸），依日期分組時補上沒有完課的日子；下方表格列出每組數字與抽成占比。
+- 續課率：截止日（當天也算）、療程、分院（只決定列出哪些治療師）篩選。上方是整體續課率、續課客戶數、有效購買的客戶數；橫條圖是各治療師的續課率（沒有客戶的治療師只出現在表格），0% 留 2px 短條標出「是 0，不是沒資料」。
+- 圖表：單一系列用藍色 `#257de0`，格線與軸線用淺灰；文字不用系列色；滑鼠移上去顯示數字。
 
 ---
 
@@ -181,8 +188,8 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 | 2 | 基本資料 API 與版面（選單、分院切換、操作者切換） | ✅ |
 | 3 | 日曆讀取：`GET /bookings`，日檢視、週檢視（所有治療師同一張，顏色區分、可篩選） | ✅ |
 | 4 | 預約操作：開時段（含批次）、約課、完課、爽約、取消、改期、換療程、操作歷程 | ✅ |
-| 5 | 客戶 CRM：列表、建檔、修改、購課、退費、預約紀錄 | ⬜ |
-| 6 | 報表：業績、續課率 | ⬜ |
+| 5 | 客戶 CRM：列表、建檔、修改、購課、退費、預約紀錄 | ✅ |
+| 6 | 報表：業績、續課率 | ✅ |
 | 7 | 收尾：pytest、完整流程驗證、重灌 seed、更新文件 | 日曆部分 ✅ |
 | 8 | CI：GitHub Actions 在 PR 與 main 上跑前端檢查、從空資料庫建 schema + seed + pytest | ✅ |
 
@@ -249,3 +256,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-04 | `backend/requirements.txt` 鎖定版本（直接與間接依賴共 30 個，與本機 venv 相同），避免套件出新版讓 CI 突然失敗 |
 | 2026-12-06 | 日曆時段框簡化：所有狀態同一種框（治療師色淡底 + 左邊色條），框裡顯示治療師，接著已預約顯示客戶姓名，完課顯示客戶姓名與「完課」，可預約、未到課只顯示狀態；已經結束或已完課的時段反灰；拿掉狀態圖例，療程改放滑鼠提示。前端「爽約」改稱「未到課」 |
 | 2026-12-06 | 員工、客戶新增 email（DB V012）：員工必填、全系統唯一，既有員工以 `employee<編號>@placeholder.invalid` 回填；客戶選填、同分院內唯一（filtered unique index）。`vw_employee_details`、`vw_client_details` 加上 email；`usp_add_client`（選填 `@email`）、`usp_update_client`（必傳 `@email`）檢查格式與同分院重複（50509–50510、50610–50611）；seed 補上 email。後端 API 與前端尚未使用，做客戶畫面時再接 |
+| 2026-12-06 | 完成客戶 CRM 與報表（步驟 5、6）。後端：`POST /clients`、`PUT /clients/{id}`（客戶回傳 email、搜尋也比對 email）、`POST /clients/{id}/purchases`、`GET /clients/{id}/bookings`（客戶的時段與客戶取消紀錄）、新增 `purchases` router（退費）與 `reports` router（業績依白名單分組彙總、續課率整體與各治療師）；`errors.py` 補上 50607、50703、50802 為 404；pytest 新增 21 個（共 40 個）。前端：選單開啟客戶、報表；客戶列表、新增 / 編輯客戶、客戶頁（購買紀錄、購課、退費、預約紀錄，點預約開詳情抽屜）、報表頁（業績、續課率，Recharts 長條圖 + 表格）；`ReasonModal` 加 `maxLength`（退費原因 100 字）。瀏覽器實測搜尋、購課、退費被擋（50804）與成功、客戶取消紀錄、詳情抽屜、業績四種分組與續課率 |

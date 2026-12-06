@@ -13,6 +13,9 @@ import { useClinics, useEmployees } from './api/queries'
 import { useAppSettings } from './context/AppSettings'
 import dayjs from './lib/dayjs'
 import CalendarPage from './pages/CalendarPage'
+import ClientDetailPage from './pages/ClientDetailPage'
+import ClientsPage from './pages/ClientsPage'
+import ReportsPage from './pages/ReportsPage'
 
 const { Header, Sider, Content } = Layout
 
@@ -45,12 +48,12 @@ export default function App() {
         <Menu
           theme="dark"
           mode="inline"
-          selectedKeys={[location.pathname]}
+          selectedKeys={[`/${location.pathname.split('/')[1]}`]}
           onClick={({ key }) => navigate(key)}
           items={[
             { key: '/calendar', icon: <CalendarOutlined />, label: '日曆' },
-            { key: '/clients', icon: <TeamOutlined />, label: '客戶（下一階段）', disabled: true },
-            { key: '/reports', icon: <BarChartOutlined />, label: '報表（下一階段）', disabled: true },
+            { key: '/clients', icon: <TeamOutlined />, label: '客戶' },
+            { key: '/reports', icon: <BarChartOutlined />, label: '報表' },
           ]}
         />
       </Sider>
@@ -95,6 +98,9 @@ export default function App() {
         <Content className="app-content">
           <Routes>
             <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/clients" element={<ClientsPage />} />
+            <Route path="/clients/:clientId" element={<ClientDetailPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
             <Route path="*" element={<Navigate to="/calendar" replace />} />
           </Routes>
         </Content>

@@ -2,7 +2,24 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { BatchResult, Booking, BookingLog, BookingStatus, Client, Clinic, Employee, Purchase, SlotInput } from './types'
+import type {
+  BatchResult,
+  Booking,
+  BookingLog,
+  BookingStatus,
+  Client,
+  ClientBookings,
+  ClientCreateInput,
+  ClientUpdateInput,
+  Clinic,
+  Employee,
+  PerformanceGroup,
+  PerformanceReport,
+  Purchase,
+  RebuyReport,
+  SlotInput,
+  Therapy,
+} from './types'
 
 export const POSITION_THERAPIST = 2
 
@@ -79,6 +96,8 @@ function useInvalidateBookings() {
       queryClient.invalidateQueries({ queryKey: ['booking'] }),
       queryClient.invalidateQueries({ queryKey: ['booking-logs'] }),
       queryClient.invalidateQueries({ queryKey: ['purchases'] }),
+      queryClient.invalidateQueries({ queryKey: ['client-bookings'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports'] }),
     ])
 }
 
@@ -140,5 +159,125 @@ export function useChangeStatus(bookingId: number) {
         body,
       }),
     onSuccess: invalidate,
+  })
+}
+
+// ---------- 客戶 CRM ----------
+
+export function useTherapies(active = false) {
+  return useQuery({
+    queryKey: ['therapies', active],
+    queryFn: () => api<Therapy[]>('/therapies', { query: { active } }),
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** 客戶列表：這間分院的客戶，q 比對姓名、電話、email */
+export function useClientList(q: string, clinicId: number) {
+  return useQuery({
+    queryKey: ['clients', clinicId, q, 'list'],
+    queryFn: () => api<Client[]>('/clients', { query: { q, clinic_id: clinicId, limit: 100 } }),
+    placeholderData: (previous) => previous,
+  })
+}
+
+export function useClient(clientId: number) {
+  return useQuery({
+    queryKey: ['client', clientId],
+    queryFn: () => api<Client>(`/clients/${clientId}`),
+  })
+}
+
+export function useClientBookings(clientId: number) {
+  return useQuery({
+    queryKey: ['client-bookings', clientId],
+    queryFn: () => api<ClientBookings>(`/clients/${clientId}/bookings`),
+  })
+}
+
+function useInvalidateClients() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['clients'] }),
+      queryClient.invalidateQueries({ queryKey: ['client'] }),
+      // 日曆上的客戶姓名也來自客戶資料
+      queryClient.invalidateQueries({ queryKey: ['bookings'] }),
+      queryClient.invalidateQueries({ queryKey: ['booking'] }),
+    ])
+}
+
+export function useCreateClient() {
+  const invalidate = useInvalidateClients()
+  return useMutation({
+    mutationFn: (body: ClientCreateInput) => api<Client>('/clients', { method: 'POST', body }),
+    onSuccess: invalidate,
+  })
+}
+
+export function useUpdateClient(clientId: number) {
+  const invalidate = useInvalidateClients()
+  return useMutation({
+    mutationFn: (body: ClientUpdateInput) => api<Client>(`/clients/${clientId}`, { method: 'PUT', body }),
+    onSuccess: invalidate,
+  })
+}
+
+function useInvalidatePurchases() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['purchases'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports'] }),
+    ])
+}
+
+export function usePurchaseCourse(clientId: number) {
+  const invalidate = useInvalidatePurchases()
+  return useMutation({
+    mutationFn: (purchasedListId: number) =>
+      api<Purchase>(`/clients/${clientId}/purchases`, { method: 'POST', body: { purchased_list_id: purchasedListId } }),
+    onSuccess: invalidate,
+  })
+}
+
+export function useRefund() {
+  const invalidate = useInvalidatePurchases()
+  return useMutation({
+    mutationFn: ({ purchasedId, reason }: { purchasedId: number; reason?: string }) =>
+      api<Purchase>(`/purchases/${purchasedId}/refund`, { method: 'POST', body: { refund_reason: reason ?? null } }),
+    onSuccess: invalidate,
+  })
+}
+
+// ---------- 報表 ----------
+
+export interface PerformanceFilter {
+  from: string
+  to: string
+  group_by: PerformanceGroup
+  clinic_id?: number
+  employee_id?: number
+}
+
+export function usePerformance(filter: PerformanceFilter) {
+  return useQuery({
+    queryKey: ['reports', 'performance', filter],
+    queryFn: () => api<PerformanceReport>('/reports/performance', { query: { ...filter } }),
+    placeholderData: (previous) => previous,
+  })
+}
+
+export interface RebuyFilter {
+  before: string
+  therapy_list_id?: number
+  clinic_id?: number
+}
+
+export function useRebuyRate(filter: RebuyFilter) {
+  return useQuery({
+    queryKey: ['reports', 'rebuy', filter],
+    queryFn: () => api<RebuyReport>('/reports/rebuy-rate', { query: { ...filter } }),
+    placeholderData: (previous) => previous,
   })
 }

@@ -11,6 +11,7 @@ export interface Clinic {
 export interface Employee {
   employee_id: number
   employee_name: string
+  email: string
   position_id: number
   position_name: string
   clinic_id: number
@@ -69,11 +70,14 @@ export interface BookingLog {
   note: string | null
 }
 
+export type Sex = 'male' | 'female' | 'unknown'
+
 export interface Client {
   client_id: number
   client_name: string
   phone: string | null
-  sex: 'male' | 'female' | 'unknown'
+  email: string | null
+  sex: Sex
   birth_on: string
   first_visit_on: string
   clinic_visit: number
@@ -93,6 +97,91 @@ export interface Purchase {
   purchased_at: string
   refund_at: string | null
   refund_reason: string | null
+}
+
+export interface Therapy {
+  list_id: number
+  list_name: string
+  price: number
+  commission_rate: number
+  session_count: number
+  retired_on: string | null
+}
+
+/** 新增客戶（POST /clients）。first_visit_on 不給 = 今天 */
+export interface ClientCreateInput {
+  client_name: string
+  clinic_visit: number
+  phone: string | null
+  email: string | null
+  sex: Sex
+  birth_on: string
+  first_visit_on?: string
+}
+
+/** 修改客戶（PUT /clients/{id}）：整筆覆蓋，phone、email 傳 null 就是清掉；所屬分院不能改 */
+export interface ClientUpdateInput {
+  client_name: string
+  phone: string | null
+  email: string | null
+  sex: Sex
+  birth_on: string
+  first_visit_on: string
+}
+
+/** 客戶取消的紀錄：時段已回到可預約，只留在 booking_log */
+export interface ClientCancel {
+  log_id: number
+  booking_id: number
+  acted_at: string
+  operator_name: string | null
+  employee_id: number
+  employee_name: string
+  clinic_name: string
+  started_at: string
+  ended_at: string
+  purchased_id: number
+  list_name: string | null
+  reason: string | null
+}
+
+export interface ClientBookings {
+  bookings: Booking[]
+  client_cancels: ClientCancel[]
+}
+
+export type PerformanceGroup = 'employee' | 'clinic' | 'therapy' | 'day'
+
+export interface PerformanceRow {
+  group_key: number | string
+  group_label: string
+  session_count: number
+  revenue: number
+  commission: number
+}
+
+export interface PerformanceReport {
+  group_by: PerformanceGroup
+  rows: PerformanceRow[]
+  total: { session_count: number; revenue: number; commission: number }
+}
+
+export interface RebuyRate {
+  client_count: number
+  client_rebuy_count: number
+  /** 百分比（0–100，兩位小數）；沒有任何客戶時為 null */
+  rebuy_rate: number | null
+}
+
+export interface RebuyReport {
+  overall: RebuyRate
+  by_employee?: (RebuyRate & {
+    employee_id: number
+    employee_name: string
+    clinic_id: number
+    clinic_name: string
+    resigned_on: string | null
+  })[]
 }
 
 export interface SlotInput {

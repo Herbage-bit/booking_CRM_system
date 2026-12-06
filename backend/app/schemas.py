@@ -1,6 +1,6 @@
 """請求的 Pydantic 模型。回應直接回傳 view 的欄位（dict），欄位定義見 db/schema.md 與各 view。"""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
@@ -56,3 +56,40 @@ class ChangeStatus(BaseModel):
     status: Literal["completed", "no_show", "canceled"]
     canceled_by: Literal["client", "employee"] | None = None
     reason: Reason = None
+
+
+# ---------- 客戶 ----------
+# 長度對應 client 表的欄位；格式與重複由 SP 檢查（50509 / 50510 等），這裡只擋超過欄位長度，
+# 避免 SQL Server 把過長的參數靜默截斷
+Phone = Annotated[str | None, Field(default=None, max_length=20)]
+Email = Annotated[str | None, Field(default=None, max_length=254)]
+Sex = Literal["male", "female", "unknown"]
+
+
+class ClientCreate(BaseModel):
+    client_name: str = Field(max_length=20)
+    clinic_visit: int
+    phone: Phone = None
+    email: Email = None
+    sex: Sex
+    birth_on: date
+    first_visit_on: date | None = None  # 不給 = 今天
+
+
+class ClientUpdate(BaseModel):
+    """整筆覆蓋：每個欄位都要傳目前的值；phone、email 傳 null 就是清掉。所屬分院不能改。"""
+
+    client_name: str = Field(max_length=20)
+    phone: Phone = None
+    email: Email = None
+    sex: Sex
+    birth_on: date
+    first_visit_on: date
+
+
+class PurchaseCourse(BaseModel):
+    purchased_list_id: int
+
+
+class Refund(BaseModel):
+    refund_reason: Annotated[str | None, Field(default=None, max_length=100)] = None
