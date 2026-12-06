@@ -29,7 +29,8 @@ GO
 	- 療程：徒手治療、高階儀器、徒手治療五堂，以及已停售的「徒手治療五堂（舊價）」（停售前有人買過）
 	- 客戶 31 位：1–27 有歷史紀錄，其中約 2/3 今天回購（SP）並約好未來的課；28–30 是今天才建檔、今天購課的新客戶；
 	  31 是客戶 1 到另一間分院重新建檔（同姓名、同電話，不同 client_id 與分院；客戶資料依分院隔離，見 V011）
-	  每 3 位有 1 位綁定 LINE；每 7 位有 1 位沒留電話
+	  每 3 位有 1 位綁定 LINE；每 7 位有 1 位沒留電話；每 4 位有 1 位沒留 email（客戶 31 與客戶 1 同 email，不同分院可以重複）
+	- 員工 email：<帳號>@example.com（example.com 是保留網域，不會寄到真的信箱）
 	- 預約狀態：大多完課，約 6% 爽約、6% 客戶取消（時段回到 pending，沒人再約）、3% 治療師取消
 	- 退費 2 筆（客戶 13、22，五堂課上完 2 堂後退費）
 	- 未來 2 週每位在職治療師約 1/3 的時段開放預約；另有客戶取消、治療師撤時段、改期各幾筆（走 SP）
@@ -84,10 +85,10 @@ SET IDENTITY_INSERT dbo.position OFF;
 SET IDENTITY_INSERT dbo.employee ON;
 INSERT dbo.employee
 	(employee_id, employee_name, position_id, clinic_id, username, password_hash,
-	 phone, sex, birth_on, on_board_date, resigned_on)
+	 email, phone, sex, birth_on, on_board_date, resigned_on)
 SELECT
 	v.id, v.name, v.pos, v.clinic, v.username, @placeholder_hash,
-	v.phone, v.sex,
+	CONCAT(v.username, N'@example.com'), v.phone, v.sex,
 	DATEADD(DAY, -v.id * 37, DATEADD(YEAR, -v.age, @today)),
 	DATEADD(DAY, -v.id * 11, DATEADD(YEAR, -v.years, @today)),
 	CASE WHEN v.id = 11 THEN @leo_resigned_on END
@@ -117,11 +118,12 @@ SET IDENTITY_INSERT dbo.therapy_list OFF;
 
 -- 客戶：分院依編號輪流；first_visit_on 先放暫定值，排完預約後改成第一次完課的日期
 SET IDENTITY_INSERT dbo.client ON;
-INSERT dbo.client (client_id, client_name, position_id, phone, sex, birth_on, clinic_visit, first_visit_on, line_id)
+INSERT dbo.client (client_id, client_name, position_id, phone, email, sex, birth_on, clinic_visit, first_visit_on, line_id)
 SELECT
 	v.id, v.name, 3,
 	CASE WHEN v.id % 7 = 0 THEN NULL
 		 ELSE CONCAT(N'0912', RIGHT(CONCAT(N'000000', v.id * 7919), 6)) END,
+	CASE WHEN v.id % 4 = 0 THEN NULL ELSE CONCAT(N'client', v.id, N'@example.com') END,
 	v.sex,
 	DATEADD(DAY, -(v.id * 53 % 365), DATEADD(YEAR, -(22 + v.id * 7 % 48), @today)),
 	(v.id - 1) % 3 + 1,
@@ -476,12 +478,12 @@ END;
 
 -- =====================================================================
 -- 4-1. 同一個人到另一間分院（SP）：客戶 1 在下一間營業中的分院重新建檔、購課、約課。
---      電話只在同一分院內不可重複，所以同一支電話可以再建一筆。
+--      電話、email 只在同一分院內不可重複，所以同一支電話、同一個 email 可以再建一筆。
 -- =====================================================================
-DECLARE @dup_name NVARCHAR(20), @dup_phone NVARCHAR(20), @dup_sex NVARCHAR(10), @dup_birth DATE,
+DECLARE @dup_name NVARCHAR(20), @dup_phone NVARCHAR(20), @dup_email NVARCHAR(254), @dup_sex NVARCHAR(10), @dup_birth DATE,
 	@dup_clinic INT, @dup_client INT;
 
-SELECT @dup_name = client_name, @dup_phone = phone, @dup_sex = sex, @dup_birth = birth_on, @clinic = clinic_visit
+SELECT @dup_name = client_name, @dup_phone = phone, @dup_email = email, @dup_sex = sex, @dup_birth = birth_on, @clinic = clinic_visit
 FROM dbo.client WHERE client_id = 1;
 
 SELECT TOP (1) @dup_clinic = clinic_id
@@ -490,7 +492,7 @@ WHERE closed_on IS NULL AND clinic_id <> @clinic
 ORDER BY clinic_id;
 
 EXEC dbo.usp_add_client
-	@client_name = @dup_name, @clinic_visit = @dup_clinic, @phone = @dup_phone,
+	@client_name = @dup_name, @clinic_visit = @dup_clinic, @phone = @dup_phone, @email = @dup_email,
 	@sex = @dup_sex, @birth_on = @dup_birth,
 	@client_id = @dup_client OUTPUT;
 

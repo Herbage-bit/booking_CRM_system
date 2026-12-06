@@ -13,6 +13,7 @@ SELECT
 	c.client_id,
 	c.client_name,
 	c.phone,
+	c.email,
 	c.sex,
 	c.birth_on,
 	c.first_visit_on,

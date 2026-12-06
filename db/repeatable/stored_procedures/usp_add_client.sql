@@ -8,6 +8,7 @@ CREATE OR ALTER PROCEDURE dbo.usp_add_client
 	@sex NVARCHAR(10),
 	@birth_on DATE,
 	@first_visit_on DATE = NULL,	-- NULL = 今天
+	@email NVARCHAR(254) = NULL,	-- 選填；有填的在同分院內不可重複（V012）
 	@client_id INT = NULL OUTPUT
 
 AS
@@ -18,9 +19,10 @@ BEGIN
 	DECLARE
 		@today DATE = CAST(SYSDATETIME() AS DATE);
 
-	-- 空白字串一律存成 NULL，避免空字串被當成一支電話而擋到下一位沒留電話的客戶
+	-- 空白字串一律存成 NULL，避免空字串被當成一支電話（或 email）而擋到下一位沒留的客戶
 	SET @client_name = NULLIF(TRIM(@client_name), N'');
 	SET @phone = NULLIF(TRIM(@phone), N'');
+	SET @email = NULLIF(TRIM(@email), N'');
 	SET @first_visit_on = ISNULL(@first_visit_on, @today);
 
 	----檢查參數（不需查表，先擋）---
@@ -38,6 +40,10 @@ BEGIN
 
 	IF @first_visit_on < @birth_on
 		THROW 50505, N'初診日不可早於出生日', 1;
+
+	-- 只擋明顯打錯的格式（要有 @ 與網域的點、不能有空白），完整驗證在前端與 API
+	IF @email IS NOT NULL AND (@email NOT LIKE N'_%@_%._%' OR @email LIKE N'% %')
+		THROW 50509, N'email 格式不正確', 1;
 
 	----檢查分院---
 	IF NOT EXISTS (SELECT 1 FROM dbo.clinic WHERE clinic_id = @clinic_visit)
@@ -58,8 +64,17 @@ BEGIN
 			)
 				THROW 50508, N'同分院已有其他客戶使用這個電話號碼', 1;
 
-			INSERT dbo.client (client_name, clinic_visit, position_id, phone, sex, birth_on, first_visit_on)
-			VALUES (@client_name, @clinic_visit, 3, @phone, @sex, @birth_on, @first_visit_on);	-- position_id 3 = 客戶
+			-- email 同理（經 uq_client_email_clinic_visit 只鎖這個 email + 分院）
+			IF @email IS NOT NULL AND EXISTS (
+				SELECT 1
+				FROM dbo.client WITH (UPDLOCK, HOLDLOCK)
+				WHERE email = @email
+				  AND clinic_visit = @clinic_visit
+			)
+				THROW 50510, N'同分院已有其他客戶使用這個 email', 1;
+
+			INSERT dbo.client (client_name, clinic_visit, position_id, phone, email, sex, birth_on, first_visit_on)
+			VALUES (@client_name, @clinic_visit, 3, @phone, @email, @sex, @birth_on, @first_visit_on);	-- position_id 3 = 客戶
 
 			SET @client_id = SCOPE_IDENTITY();
 		COMMIT;
