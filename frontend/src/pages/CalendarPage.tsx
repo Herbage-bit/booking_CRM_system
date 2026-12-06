@@ -43,25 +43,17 @@ const MIN_TIME = new Date(1970, 0, 1, OPEN_HOUR, 0)
 // 營業到 24:00；rbc 的 max 要在同一天內，用 23:59:59
 const MAX_TIME = dayjs(new Date(1970, 0, 1, CLOSE_HOUR - 1)).endOf('hour').toDate()
 
+/**
+ * 框裡第一行治療師，接著：已預約顯示客戶姓名；完課顯示客戶姓名與「完課」；
+ * 可預約、未到課只顯示狀態
+ */
 function EventContent({ event }: { event: CalendarEvent }) {
   const b = event.booking
   return (
     <div className="event-body">
-      {/* 狀態放在治療師那一行：完課時客戶、療程會畫刪除線，狀態本身不畫 */}
-      <div className="event-therapist">
-        {b.employee_name}
-        {b.status !== 'pending' && b.status !== 'booked' && `・${STATUS_LABEL[b.status]}`}
-      </div>
-      {b.status === 'pending' ? (
-        <div>可預約</div>
-      ) : (
-        <>
-          <div>
-            <strong>{b.client_name}</strong>
-          </div>
-          <div className="event-therapy">{b.list_name}</div>
-        </>
-      )}
+      <div className="event-therapist">{b.employee_name}</div>
+      {(b.status === 'booked' || b.status === 'completed') && <div>{b.client_name}</div>}
+      {b.status !== 'booked' && <div>{STATUS_LABEL[b.status]}</div>}
     </div>
   )
 }
@@ -116,7 +108,8 @@ export default function CalendarPage() {
     .filter((b) => isShown(b.employee_id))
     .map((b) => ({
       id: b.booking_id,
-      title: `${b.employee_name} ${b.status === 'pending' ? '可預約' : `${b.client_name} ${b.list_name}`}`,
+      // 滑鼠移上去的提示：框裡放不下療程，完整資訊放這裡
+      title: [b.employee_name, STATUS_LABEL[b.status], b.client_name, b.list_name].filter(Boolean).join('・'),
       start: new Date(b.started_at),
       end: new Date(b.ended_at),
       booking: b,
@@ -139,18 +132,6 @@ export default function CalendarPage() {
   return (
     <Card
       className="calendar-card"
-      title={
-        <Space wrap size={[16, 8]}>
-          <Space size={12}>
-            {CALENDAR_STATUSES.map((status) => (
-              <Typography.Text key={status} type="secondary" style={{ fontSize: 12 }}>
-                <span className={`legend-swatch booking-event status-${status}`} />
-                {STATUS_LABEL[status]}
-              </Typography.Text>
-            ))}
-          </Space>
-        </Space>
-      }
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => bookings.refetch()} loading={bookings.isFetching}>
@@ -222,7 +203,8 @@ export default function CalendarPage() {
         onSelectSlot={handleSelectSlot}
         onSelectEvent={(e) => setSelectedId(e.id)}
         eventPropGetter={(e) => ({
-          className: `booking-event status-${e.booking.status}${dayjs(e.end).isBefore(dayjs()) ? ' past' : ''}`,
+          // 已經結束或已完課的時段反灰（完課可以在時段結束前就記）
+          className: `booking-event${e.booking.status === 'completed' || dayjs(e.end).isBefore(dayjs()) ? ' past' : ''}`,
           style: { '--tc': therapistColor(e.booking.employee_id) } as CSSProperties,
         })}
         // 結束在 24:00 的時段，結束時間是隔天 00:00；不開這個會被當成跨日事件放到整天列（已隱藏）
