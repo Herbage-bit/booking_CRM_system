@@ -89,7 +89,7 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
           完課
         </Button>
       </Popconfirm>,
-      action('爽約', canNoShow, () => setDialog('no-show')),
+      action('未到課', canNoShow, () => setDialog('no-show')),
       action('改期', canReschedule, () => setDialog('reschedule')),
       action('換療程', canChangePurchase, () => setDialog('change-purchase')),
       action('客戶取消', canCancel, () => setDialog('cancel-client'), { danger: true }),
@@ -168,10 +168,10 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
       />
       <ReasonModal
         open={dialog === 'no-show'}
-        title="記為爽約"
-        description="爽約不扣堂。"
-        okText="記為爽約"
-        onSubmit={(reason) => submitStatus({ status: 'no_show', reason }, '已記爽約')}
+        title="記為未到課"
+        description="未到課不扣堂。"
+        okText="記為未到課"
+        onSubmit={(reason) => submitStatus({ status: 'no_show', reason }, '已記未到課')}
         onClose={() => setDialog(null)}
       />
     </>

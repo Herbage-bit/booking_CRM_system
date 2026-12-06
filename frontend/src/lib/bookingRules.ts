@@ -10,7 +10,7 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
   pending: '可預約',
   booked: '已預約',
   completed: '完課',
-  no_show: '爽約',
+  no_show: '未到課',
   canceled: '已取消',
 }
 
@@ -41,15 +41,15 @@ export const canReschedule: Rule = (b) => {
 
 export const canCancel: Rule = (b) => {
   if (b.status !== 'pending' && b.status !== 'booked') return '這個時段已經結束'
-  if (started(b)) return '時段開始後不能取消，只能記完課或爽約'
+  if (started(b)) return '時段開始後不能取消，只能記完課或未到課'
   return null
 }
 
 export const canComplete: Rule = (b) => (b.status === 'booked' ? null : '只有已預約的時段可以記完課')
 
 export const canNoShow: Rule = (b) => {
-  if (b.status !== 'booked') return '只有已預約的時段可以記爽約'
-  if (!started(b)) return '時段還沒開始，不能記爽約'
+  if (b.status !== 'booked') return '只有已預約的時段可以記未到課'
+  if (!started(b)) return '時段還沒開始，不能記未到課'
   return null
 }
 

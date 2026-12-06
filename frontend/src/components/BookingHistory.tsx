@@ -12,7 +12,7 @@ const ACTION_LABEL: Record<BookingLog['action'], string> = {
   update: '修改',
   cancel: '取消',
   complete: '完課',
-  no_show: '爽約',
+  no_show: '未到課',
 }
 
 const ACTION_COLOR: Record<BookingLog['action'], string> = {

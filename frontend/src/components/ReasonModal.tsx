@@ -1,4 +1,4 @@
-/** 需要（選填）原因的確認對話框：取消、爽約、撤掉時段等。原因會記在 booking_log.reason。 */
+/** 需要（選填）原因的確認對話框：取消、未到課、撤掉時段等。原因會記在 booking_log.reason。 */
 
 import { App, Input, Modal, Typography } from 'antd'
 import { useState } from 'react'

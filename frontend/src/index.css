@@ -94,58 +94,23 @@ body {
 }
 
 /*
- * 顏色 = 治療師（--tc，由 eventPropGetter 帶入），樣式 = 狀態：
- * 可預約：白底虛線框；已預約：實心；完課：淡底 + 左邊粗線；爽約：斜紋 + 左邊粗線；已取消：灰色刪除線
+ * 顏色 = 治療師（--tc，由 eventPropGetter 帶入）。每種狀態都用同一種框，狀態只看框裡的文字：
+ * 第一行治療師，接著已預約顯示客戶姓名，完課顯示客戶姓名與「完課」，可預約、未到課只顯示狀態。已經結束或已完課的時段反灰
  */
-.booking-event {
+.rbc-event.booking-event {
   --tc: #8c8c8c;
-}
-
-.booking-event.status-pending {
-  background: color-mix(in srgb, var(--tc) 6%, #fff);
-  color: var(--tc);
-  border: 1.5px dashed var(--tc);
-}
-
-.booking-event.status-booked {
-  background: var(--tc);
-  color: #fff;
-  border: 1px solid var(--tc);
-}
-
-/* 完課：反灰 + 刪除線，表示已經結束；左邊留淡化的治療師色條，還看得出是誰的課
-   （已取消也是灰色刪除線，但沒有色條、顏色更淡，而且預設隱藏） */
-.booking-event.status-completed {
-  background: #f0f0f0;
-  color: #8c8c8c;
-  border: 1px solid #e0e0e0;
-  border-left: 4px solid color-mix(in srgb, var(--tc) 45%, #d9d9d9);
-}
-
-.booking-event.status-completed .event-body > div:not(.event-therapist) {
-  text-decoration: line-through;
-}
-
-.booking-event.status-no_show {
-  background: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--tc) 18%, #fff) 0 6px,
-    #fff 6px 12px
-  );
-  color: color-mix(in srgb, var(--tc) 70%, #000);
+  background: color-mix(in srgb, var(--tc) 12%, #fff);
+  color: color-mix(in srgb, var(--tc) 75%, #000);
   border: 1px solid color-mix(in srgb, var(--tc) 35%, #fff);
   border-left: 4px solid var(--tc);
 }
 
-.booking-event.status-canceled {
-  background: #fafafa;
-  color: #bfbfbf;
-  border: 1px solid #f0f0f0;
-  text-decoration: line-through;
-}
-
-.booking-event.past.status-pending {
-  opacity: 0.45;
+/* 已經結束或已完課：灰底灰字，左邊留淡化的治療師色條 */
+.rbc-event.booking-event.past {
+  background: #f0f0f0;
+  color: #8c8c8c;
+  border-color: #e0e0e0;
+  border-left-color: color-mix(in srgb, var(--tc) 40%, #d9d9d9);
 }
 
 /* 選取中的時段：加外框，不改顏色 */
@@ -202,36 +167,22 @@ body {
   --tc: #0066ff;
 }
 
-/* 時段內容：第一行治療師，接著客戶、療程 */
+/* 時段內容：時間、治療師，接著客戶姓名及（或）狀態 */
 .event-body {
   line-height: 1.35;
   overflow: hidden;
 }
 
 /* 同時段多位治療師並排時格子會變窄：每行不換行、超出用 …（滑鼠移上去看完整內容） */
+.event-therapist {
+  font-weight: 600;
+}
+
 .event-body > div,
 .rbc-event-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.event-therapist {
-  font-weight: 600;
-}
-
-.event-therapy {
-  opacity: 0.85;
-}
-
-.legend-swatch {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  margin-right: 4px;
-  vertical-align: -1px;
-  --tc: #595959;
 }
 
 /* 今天那一欄的格子不上底色（日檢視整欄都是今天）；今天改由日期標題標示 */
