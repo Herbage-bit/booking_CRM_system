@@ -37,23 +37,31 @@ GO
 -- ---------------------------------------------------------------------
 -- 4. 註解（MS_Description）：已存在就更新，不存在就新增
 -- ---------------------------------------------------------------------
+-- 要寫的註解清單：一列一筆。col 為 NULL 表示整張表的註解，有值表示該欄位的註解
 DECLARE @desc TABLE (tbl SYSNAME NOT NULL, col SYSNAME NULL, txt NVARCHAR(500) NOT NULL);
 
 INSERT INTO @desc (tbl, col, txt) VALUES
 (N'employee', N'email', N'員工 email，不可為 NULL；全系統不可重複'),
 (N'client',   N'email', N'客戶 email，可為 NULL；同分院內不可重複');
 
+-- @l2type：第三層的物件類型。欄位註解為 'COLUMN'，表的註解為 NULL（只到 TABLE 這層）
+-- @minor ：註解在 sys.extended_properties 的 minor_id。欄位註解 = 欄位的 column_id，表的註解 = 0
 DECLARE @tbl SYSNAME, @col SYSNAME, @txt NVARCHAR(500), @l2type VARCHAR(128), @minor INT;
 
+-- 用 cursor 逐筆處理清單，每筆各自判斷要新增還是更新
 DECLARE cur CURSOR LOCAL FAST_FORWARD FOR
     SELECT tbl, col, txt FROM @desc;
 OPEN cur;
 FETCH NEXT FROM cur INTO @tbl, @col, @txt;
-WHILE @@FETCH_STATUS = 0
+WHILE @@FETCH_STATUS = 0          -- 0 = 還有資料；讀完最後一筆後變成非 0，離開迴圈
 BEGIN
     SET @l2type = CASE WHEN @col IS NULL THEN NULL ELSE 'COLUMN' END;
+    -- column_id 依欄位建立的順序編號，不同資料庫不保證相同，所以依欄位名稱即時查，不寫死數字
+    -- 例：本機 booking_sys 的 employee.email = 12、client.email = 10
     SET @minor = CASE WHEN @col IS NULL THEN 0 ELSE COLUMNPROPERTY(OBJECT_ID(N'dbo.' + @tbl), @col, 'ColumnId') END;
 
+    -- 註解以 major_id（哪張表的 object_id）+ minor_id（哪個欄位，0 = 表本身）定位；
+    -- 已經有註解就 update，沒有就 add（直接 add 會因為重複而報錯，這樣寫才能重複執行）
     IF EXISTS (
         SELECT 1
         FROM sys.extended_properties
@@ -76,8 +84,8 @@ BEGIN
             @level1type = N'TABLE',  @level1name = @tbl,
             @level2type = @l2type,   @level2name = @col;
     END;
-    FETCH NEXT FROM cur INTO @tbl, @col, @txt;
+    FETCH NEXT FROM cur INTO @tbl, @col, @txt;   -- 讀下一筆
 END;
-CLOSE cur;
-DEALLOCATE cur;
+CLOSE cur;          -- 關閉 cursor
+DEALLOCATE cur;     -- 釋放 cursor 佔用的資源
 GO
