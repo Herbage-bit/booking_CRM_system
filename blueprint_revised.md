@@ -115,7 +115,7 @@ GitHub Actions 透過 OIDC 取得 AWS 短期憑證（不在 GitHub 存放 AWS �
 - 實作：`db/seed/seed_mock_data.sql`（重灌前先跑 `db/seed/reset_mock_data.sql`）✅ 已完成
   - 日期相對於執行當天：過去約 4 個月的購買與預約歷史，加上未來 3 週的預約與空時段。
   - 過去的資料直接 INSERT（SP 一律用現在時間，無法寫入過去的時段），`booking_log` 比照 SP 的寫法；今天之後的購課、開時段、約課、取消、改期都呼叫 SP。
-  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 31 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話、同 email；約 1/4 沒留 email）、退費 2 筆、爽約與取消（客戶取消、治療師取消）。
+  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 49 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話、同 email；約 1/4 沒留 email；32–49 只有過去約 5 個月的紀錄，讓每間分院的歷史資料都有上百筆）、退費 8 筆（每間分院至少 2 筆，都是一堂都還沒上過就全額退）、爽約與取消（客戶取消、治療師取消）。
   - 員工的 `password_hash` 目前是佔位字串，無法登入；登入功能完成後以 `usp_set_employee_password` 寫入。
 
 3. DB table設計
@@ -245,6 +245,7 @@ booking_log{
 - **離職**：已登記離職日（即使還沒到）的治療師不能再開新時段；離職日之前已開好的時段照常可約，離職日當天（含）之後的時段不能預約；員工作為操作者時，到離職日當天才失去權限。
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
 - **單堂價格**：不另外存欄位，以 `price / session_count` 在 view 中計算。
+- **營收認列（實收）**：購買時認列售價，退費時認列負的售價全額（只有一堂都還沒上過的購買能退費），以客戶的所屬分院歸屬（`vw_revenue_detail`）。
 - **業績認列**：課程完成時，以單堂價格 × 抽成比例，認列給實際上課的治療師。之後退費，已完成的課仍照算業績。
 - **分院歸屬**：時段開設時記下所在分院（`booking.clinic_id`，取治療師當下所屬的分院；治療師不跨分院），分院業績依此計算，治療師之後轉調不會把過去的業績帶到新分院。
 - **續課率**：只有「未退費、且至少完成一堂課」的購買才算數；在這樣的購買中有 2 筆以上的客戶算續課。從開業累計到截止時間計算，可依員工（該員工至少上過一堂的購買）、依療程（同一療程買 2 次以上）篩選（見 `fn_rebuy_rate`）。
@@ -263,12 +264,11 @@ booking_log{
      2. `vw_employee_details`：員工列表（含 `username`、`email`），用於治療師下拉選單、日曆篩選、管理員後台；**不含 `password_hash`**
      3. `vw_therapy_list_details`：療程清單；買課時由後端篩 `retired_on IS NULL`
      4. `vw_clinic_details`：分院清單；客戶建檔時由後端篩 `closed_on IS NULL`
-   - 營收報表（`vw_revenue_detail`）⬜ 待辦：
-     - 目前的業績報表只有治療師抽成（`vw_employee_performance_detail`），另外補分院的銷售營收。
-     - 「一筆金額異動一列」：購買時一筆正數（`purchased_at`、售價），退費時一筆負數（`refund_at`、退費金額），以 `UNION ALL` 組成。後端依期間、分院、療程 `GROUP BY`。退費認列在退費當期，不回頭改已經結算的月份。
+   - 營收報表（`vw_revenue_detail`）✅ 已完成：
+     - 目前的業績報表只有治療師抽成（`vw_employee_performance_detail`），另外補分院的銷售營收（實收）。
+     - 「一筆金額異動一列」：購買時一筆正數（`purchased_at`、售價），退費時一筆負數（`refund_at`、售價全額），以 `UNION ALL` 組成。後端依期間、分院、療程或月份 `GROUP BY`。退費認列在退費當期，不回頭改已經結算的月份。
      - 營收歸屬分院：~~新增 `client_purchased.clinic_id`~~ 不需要了。V011 起客戶依分院隔離、所屬分院不能改，購買的分院就是 `client.clinic_visit`，營收直接以它歸屬。
-     - 退費金額：新增 `client_purchased.refund_amount`，由 `usp_refund` 傳入（必填），檢查 0 < 金額 ≤ 售價；與 `refund_at` 同時有值（CHECK constraint）。舊的退費資料回填售價全額。
-     - 實作順序：新增 migration（兩個欄位、回填、constraint）→ 調整 `usp_purchase_course`、`usp_refund` → 建 `vw_revenue_detail`；同步更新 ER 圖、`db/schema.md`、`db/error_codes.md`。
+     - 退費金額：~~新增 `client_purchased.refund_amount`~~ 不需要了。退費規則簡化為一律全額退，`usp_refund` 只讓一堂都還沒上過的購買退費（50805），退費金額就是售價。
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
      1. fn_get_used_session_count: 某筆購買紀錄的已用堂數（booked、completed 扣堂；no_show、canceled 不扣），`vw_client_purchased` 以此計算剩餘堂數 ✅ 已完成
@@ -289,7 +289,7 @@ booking_log{
    1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複，email 選填並檢查格式）✅ 已完成
    2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`、所屬分院）；檢查電話與 email 不與同分院的其他客戶重複 ✅ 已完成
    3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
-   4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約、還沒全數完課；部分完課可以退）✅ 已完成
+   4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約、沒有任何完課；一律全額退，所以上過課的不能退）✅ 已完成
    - 治療紀錄
    1. usp_save_therapy_record: 寫治療紀錄（`booking.therapy_record`），用附加的方式：補寫或增減的內容接在原本的後面，每段開頭標上 `[時間 操作者]`；只限 `completed` 的預約（完課後仍可補寫），檢查操作者在職、內容不可空白、附加後不超過 2000 字 ✅ 已完成
       - 同一個 transaction 寫一筆 `booking_log`，沿用 `update`（狀態不變，`reason` = `寫治療紀錄`），不需新增 migration。log 只記誰在何時寫的，紀錄內容只存在 `booking`

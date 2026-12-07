@@ -117,17 +117,19 @@ def test_refund_blocked_while_booked(client):
     assert r.json()["code"] == 50804
 
 
-def test_refund_blocked_when_all_sessions_completed(client):
-    """全部堂數都完課（且沒有 booked）的購買不能退費"""
-    for p in client.get("/api/purchases", params={"status": "used_up", "limit": 500}).json():
+def test_refund_blocked_when_any_session_completed(client):
+    """退費一律全額退，所以上過一堂（且沒有 booked）的購買就不能退費，不論還有沒有剩餘堂數"""
+    for p in client.get("/api/purchases", params={"limit": 500}).json():
+        if p["refund_at"] or p["used_count"] == 0:
+            continue
         bookings = client.get(f"/api/clients/{p['client_id']}/bookings").json()["bookings"]
         if any(b["purchased_id"] == p["purchased_id"] and b["status"] == "booked" for b in bookings):
             continue  # 有 booked 會先被 50804 擋下
         r = client.post(f"/api/purchases/{p['purchased_id']}/refund", json={}, headers=OPERATOR)
         assert r.status_code == 409
-        assert r.json() == {"code": 50805, "message": "該筆訂單已全數完成，無法退費"}
+        assert r.json() == {"code": 50805, "message": "已有完課紀錄，無法退費"}
         return
-    raise AssertionError("seed 應該有全數完課的購買紀錄")
+    raise AssertionError("seed 應該有已完課、沒有已預約的購買紀錄")
 
 
 # ---------- 療程管理 ----------
@@ -217,6 +219,34 @@ def test_performance_rejects_unknown_group(client):
 def test_performance_range_limit(client):
     start = datetime(2026, 1, 1)
     r = client.get("/api/reports/performance", params={"from": start.isoformat(), "to": (start + timedelta(days=400)).isoformat()})
+    assert r.status_code == 422
+
+
+def test_revenue_totals_match_groups(client):
+    totals = None
+    for group_by in ("clinic", "therapy", "month"):
+        data = client.get("/api/reports/revenue", params={**_year(), "group_by": group_by}).json()
+        assert data["rows"]
+        for r in data["rows"]:
+            assert r["net"] == r["sales"] + r["refunds"]
+            assert r["sales"] >= 0 >= r["refunds"]
+        # 不管怎麼分組，總額都一樣
+        current = (data["total"]["net"], data["total"]["purchase_count"], data["total"]["refund_count"])
+        assert totals in (None, current)
+        totals = current
+
+
+def test_revenue_month_sorted_and_clinic_filter(client):
+    months = [r["group_key"] for r in client.get("/api/reports/revenue", params={**_year(), "group_by": "month"}).json()["rows"]]
+    assert months == sorted(months)
+    data = client.get("/api/reports/revenue", params={**_year(), "group_by": "clinic", "clinic_id": 1}).json()
+    assert [r["group_key"] for r in data["rows"]] == [1]
+
+
+def test_revenue_rejects_unknown_group_and_long_range(client):
+    assert client.get("/api/reports/revenue", params={**_year(), "group_by": "employee"}).status_code == 422
+    start = datetime(2026, 1, 1)
+    r = client.get("/api/reports/revenue", params={"from": start.isoformat(), "to": (start + timedelta(days=400)).isoformat()})
     assert r.status_code == 422
 
 

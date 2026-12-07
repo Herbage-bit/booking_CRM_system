@@ -1,4 +1,4 @@
-/** 退費按鈕：已退費不顯示；剩餘 0 堂時停用並說明原因（見 refundBlockedReason）。 */
+/** 退費按鈕：已退費不顯示；已用過堂數（約課或完課）時停用並說明原因（見 refundBlockedReason）。 */
 
 import { Button, Tooltip } from 'antd'
 import type { Purchase } from '../api/types'

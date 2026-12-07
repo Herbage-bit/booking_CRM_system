@@ -182,6 +182,30 @@ export interface PerformanceReport {
   total: { session_count: number; revenue: number; commission: number }
 }
 
+export type RevenueGroup = 'clinic' | 'therapy' | 'month'
+
+/** 分院營收（vw_revenue_detail）：購買記正數、退費記負數（全額） */
+export interface RevenueAmounts {
+  sales: number
+  /** 退費，負數 */
+  refunds: number
+  net: number
+  purchase_count: number
+  refund_count: number
+}
+
+export interface RevenueRow extends RevenueAmounts {
+  /** 分院、療程是編號；月份是 'YYYY-MM' */
+  group_key: number | string
+  group_label: string
+}
+
+export interface RevenueReport {
+  group_by: RevenueGroup
+  rows: RevenueRow[]
+  total: RevenueAmounts
+}
+
 export interface RebuyRate {
   client_count: number
   client_rebuy_count: number

@@ -1,4 +1,7 @@
-"""報表：治療師業績、續課率。業績查 vw_employee_performance_detail 後在這裡 GROUP BY；續課率呼叫 fn_rebuy_rate。"""
+"""報表：治療師業績、分院營收、續課率。
+
+業績查 vw_employee_performance_detail、營收查 vw_revenue_detail，都在這裡 GROUP BY；續課率呼叫 fn_rebuy_rate。
+"""
 
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
@@ -61,6 +64,55 @@ def performance(
         "revenue": sum(r["revenue"] for r in rows),
         "commission": sum(r["commission"] for r in rows),
     }
+    return {"group_by": group_by, "rows": rows, "total": total}
+
+
+# 營收的 group_by → (分組鍵, 顯示名稱, 排序)，同 GROUPS 只用白名單組 SQL
+REVENUE_GROUPS: dict[str, tuple[str, str, str]] = {
+    "clinic": ("clinic_id", "clinic_name", "net DESC, group_key"),
+    "therapy": ("purchased_list_id", "list_name", "net DESC, group_key"),
+    "month": ("CONVERT(CHAR(7), occurred_at, 23)", "CONVERT(CHAR(7), occurred_at, 23)", "group_key"),
+}
+REVENUE_TOTALS = ("sales", "refunds", "net", "purchase_count", "refund_count")
+
+
+@router.get("/revenue")
+def revenue(
+    from_: Annotated[datetime, Query(alias="from")],
+    to: datetime,
+    group_by: Literal["clinic", "therapy", "month"] = "clinic",
+    clinic_id: int | None = None,
+):
+    """分院營收（實收）：購買記正數、退費記負數（全額），依發生時間 occurred_at 篩選（from 含、to 不含），最多 366 天。
+
+    每組回傳：銷售額 sales、退費 refunds（負數）、淨營收 net、購買筆數、退費筆數。
+    分院是客戶的所屬分院；退費認列在退費當期，所以某月的退費可能是更早以前的購買。
+    """
+    if to <= from_:
+        raise HTTPException(status_code=422, detail="to 必須晚於 from")
+    if to - from_ > MAX_RANGE:
+        raise HTTPException(status_code=422, detail="查詢區間最多 366 天")
+
+    where, params = ["occurred_at >= ?", "occurred_at < ?"], [from_, to]
+    if clinic_id is not None:
+        where.append("clinic_id = ?")
+        params.append(clinic_id)
+
+    key, label, order = REVENUE_GROUPS[group_by]
+    sql = (
+        f"SELECT {key} AS group_key, {label} AS group_label,"
+        " SUM(CASE WHEN revenue_type = N'purchase' THEN amount ELSE 0 END) AS sales,"
+        " SUM(CASE WHEN revenue_type = N'refund' THEN amount ELSE 0 END) AS refunds,"
+        " SUM(amount) AS net,"
+        " SUM(CASE WHEN revenue_type = N'purchase' THEN 1 ELSE 0 END) AS purchase_count,"
+        " SUM(CASE WHEN revenue_type = N'refund' THEN 1 ELSE 0 END) AS refund_count"
+        " FROM dbo.vw_revenue_detail"
+        f" WHERE {' AND '.join(where)}"
+        f" GROUP BY {key}, {label}"
+        f" ORDER BY {order}"
+    )
+    rows = db.run(sql, params)
+    total = {name: sum(r[name] for r in rows) for name in REVENUE_TOTALS}
     return {"group_by": group_by, "rows": rows, "total": total}
 
 

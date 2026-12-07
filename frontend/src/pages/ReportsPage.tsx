@@ -1,5 +1,5 @@
 /**
- * 報表：治療師業績（vw_employee_performance_detail，只算完課）與續課率（fn_rebuy_rate）。
+ * 報表：治療師業績（vw_employee_performance_detail，只算完課）、分院營收（vw_revenue_detail，實收）與續課率（fn_rebuy_rate）。
  * 圖表一次只畫一個指標（單一 y 軸），切換指標不重新查詢；下方表格列出全部數字。
  */
 
@@ -7,8 +7,8 @@ import { Alert, Card, DatePicker, Empty, Segmented, Select, Space, Statistic, Ta
 import type { Dayjs } from 'dayjs'
 import { useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { POSITION_THERAPIST, useClinics, useEmployees, usePerformance, useRebuyRate, useTherapies } from '../api/queries'
-import type { PerformanceGroup, PerformanceRow, RebuyReport } from '../api/types'
+import { POSITION_THERAPIST, useClinics, useEmployees, usePerformance, useRebuyRate, useRevenue, useTherapies } from '../api/queries'
+import type { PerformanceGroup, PerformanceRow, RebuyReport, RevenueGroup, RevenueRow } from '../api/types'
 import dayjs, { toApi } from '../lib/dayjs'
 import { formatMoney } from '../lib/labels'
 
@@ -26,6 +26,7 @@ export default function ReportsPage() {
       <Tabs
         items={[
           { key: 'performance', label: '治療師業績', children: <PerformanceTab /> },
+          { key: 'revenue', label: '分院營收', children: <RevenueTab /> },
           { key: 'rebuy', label: '續課率', children: <RebuyTab /> },
         ]}
       />
@@ -226,6 +227,184 @@ function PerformanceTab() {
       />
       <Typography.Text type="secondary">
         只計入「完課」的堂數，依時段開始時間歸入期間、依時段所在分院歸屬；營收為單堂價（療程價格 ÷ 堂數），抽成為單堂價 × 療程抽成比例。之後退費不影響已完課的業績。
+      </Typography.Text>
+    </Space>
+  )
+}
+
+// ---------- 分院營收 ----------
+
+type RevenueMetric = 'net' | 'sales' | 'refund_amount'
+/** 圖表與表格用：退費改成正的金額（refund_amount），長條才會朝上 */
+type RevenueChartRow = RevenueRow & { refund_amount: number }
+
+const REVENUE_METRICS: Record<RevenueMetric, string> = {
+  net: '淨營收',
+  sales: '銷售額',
+  refund_amount: '退費',
+}
+
+const REVENUE_GROUP_LABEL: Record<RevenueGroup, string> = {
+  clinic: '分院',
+  therapy: '療程',
+  month: '月份',
+}
+
+const money = (v: number) => `$${formatMoney(v)}`
+const monthLabel = (v: string) => v.replace('-', '/')
+
+function RevenueTab() {
+  const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [dayjs().startOf('month'), dayjs()])
+  const [clinicId, setClinicId] = useState<number>()
+  const [groupBy, setGroupBy] = useState<RevenueGroup>('clinic')
+  const [metric, setMetric] = useState<RevenueMetric>('net')
+  const { clinicOptions } = useFilterOptions(clinicId)
+
+  const report = useRevenue({
+    from: toApi(range[0].startOf('day')),
+    // 結束日當天也要算，所以送隔天 00:00（不含）
+    to: toApi(range[1].add(1, 'day').startOf('day')),
+    group_by: groupBy,
+    clinic_id: clinicId,
+  })
+  const total = report.data?.total
+  const isMonth = report.data?.group_by === 'month'
+
+  const rows = useMemo<RevenueChartRow[]>(
+    () => (report.data?.rows ?? []).map((r) => ({ ...r, refund_amount: -r.refunds })),
+    [report.data],
+  )
+
+  // 依月份分組時補上沒有金額異動的月份（0），時間軸才是連續的
+  const chartRows = useMemo(() => {
+    if (!isMonth) return rows
+    const byMonth = new Map(rows.map((r) => [r.group_label, r]))
+    const filled: RevenueChartRow[] = []
+    for (let m = range[0].startOf('month'); !m.isAfter(range[1], 'month'); m = m.add(1, 'month')) {
+      const key = m.format('YYYY-MM')
+      filled.push(
+        byMonth.get(key) ?? {
+          group_key: key, group_label: key, sales: 0, refunds: 0, net: 0, purchase_count: 0, refund_count: 0, refund_amount: 0,
+        },
+      )
+    }
+    return filled
+  }, [rows, range, isMonth])
+
+  const groupLabel = REVENUE_GROUP_LABEL[report.data?.group_by ?? groupBy]
+  const label = (v: string) => (isMonth ? monthLabel(v) : v)
+
+  return (
+    <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+      <Space wrap>
+        <DatePicker.RangePicker
+          value={range}
+          allowClear={false}
+          onChange={(v) => v?.[0] && v[1] && setRange([v[0], v[1]])}
+          disabledDate={(d, info) => !!info.from && Math.abs(d.diff(info.from, 'day')) >= MAX_DAYS}
+          presets={[
+            { label: '本月', value: [dayjs().startOf('month'), dayjs()] },
+            { label: '上月', value: [dayjs().subtract(1, 'month').startOf('month'), dayjs().subtract(1, 'month').endOf('month')] },
+            { label: '近 3 個月', value: [dayjs().subtract(2, 'month').startOf('month'), dayjs()] },
+            { label: '今年', value: [dayjs().startOf('year'), dayjs()] },
+          ]}
+        />
+        <Select
+          allowClear
+          placeholder="全部分院"
+          style={{ width: 130 }}
+          value={clinicId}
+          onChange={setClinicId}
+          options={clinicOptions}
+        />
+        <Typography.Text type="secondary">分組</Typography.Text>
+        <Segmented<RevenueGroup>
+          value={groupBy}
+          onChange={setGroupBy}
+          options={(Object.keys(REVENUE_GROUP_LABEL) as RevenueGroup[]).map((value) => ({
+            value,
+            label: REVENUE_GROUP_LABEL[value],
+          }))}
+        />
+      </Space>
+
+      {report.isError && <Alert type="error" showIcon title={report.error.message} />}
+
+      <Space size={48} wrap>
+        <Statistic title="淨營收" loading={report.isLoading} value={total ? money(total.net) : '—'} />
+        <Statistic
+          title="銷售額"
+          loading={report.isLoading}
+          value={total ? money(total.sales) : '—'}
+          suffix={total && <Typography.Text type="secondary" style={{ fontSize: 14 }}>{total.purchase_count} 筆</Typography.Text>}
+        />
+        <Statistic
+          title="退費"
+          loading={report.isLoading}
+          value={total ? money(-total.refunds) : '—'}
+          suffix={total && <Typography.Text type="secondary" style={{ fontSize: 14 }}>{total.refund_count} 筆</Typography.Text>}
+        />
+      </Space>
+
+      <Card
+        title={`${REVENUE_METRICS[metric]}・依${groupLabel}`}
+        extra={
+          <Segmented<RevenueMetric>
+            value={metric}
+            onChange={setMetric}
+            options={(Object.keys(REVENUE_METRICS) as RevenueMetric[]).map((value) => ({ value, label: REVENUE_METRICS[value] }))}
+          />
+        }
+      >
+        {rows.length === 0 ? (
+          <Empty description="這段期間沒有購買或退費" />
+        ) : (
+          <ResponsiveContainer width="100%" height={320}>
+            <BarChart data={chartRows} margin={{ top: 24, right: 16, bottom: 8, left: 8 }}>
+              <CartesianGrid vertical={false} stroke={GRID} />
+              <XAxis
+                dataKey="group_label"
+                tick={TICK}
+                tickLine={false}
+                axisLine={{ stroke: GRID }}
+                interval={0}
+                tickFormatter={label}
+              />
+              <YAxis tick={TICK} tickLine={false} axisLine={false} allowDecimals={false} width={80} tickFormatter={formatMoney} />
+              <Tooltip
+                cursor={{ fill: 'rgba(0, 0, 0, 0.04)' }}
+                itemStyle={{ color: TEXT }}
+                labelFormatter={(v) => label(String(v))}
+                formatter={(v) => [money(Number(v)), REVENUE_METRICS[metric]]}
+              />
+              {/* 淨營收可能是負的（退費比銷售多）；minPointSize 讓 0 也留一條線，數字照樣標 */}
+              <Bar dataKey={metric} fill={SERIES} radius={[4, 4, 0, 0]} maxBarSize={32} minPointSize={2} isAnimationActive={false}>
+                {chartRows.length <= 12 && (
+                  <LabelList dataKey={metric} position="top" fill={AXIS_TEXT} fontSize={14} formatter={(v) => money(Number(v))} />
+                )}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </Card>
+
+      <Table<RevenueChartRow>
+        rowKey={(r) => String(r.group_key)}
+        scroll={{ x: 'max-content' }}
+        loading={report.isFetching}
+        dataSource={rows}
+        pagination={{ pageSize: 20, hideOnSinglePage: true }}
+        columns={[
+          { title: groupLabel, dataIndex: 'group_label', render: label },
+          { title: '購買筆數', dataIndex: 'purchase_count', align: 'right' },
+          { title: '銷售額', dataIndex: 'sales', align: 'right', render: money },
+          { title: '退費筆數', dataIndex: 'refund_count', align: 'right' },
+          { title: '退費', dataIndex: 'refund_amount', align: 'right', render: (v: number) => (v ? `−${money(v)}` : money(0)) },
+          { title: '淨營收', dataIndex: 'net', align: 'right', render: (v: number) => <strong>{money(v)}</strong> },
+        ]}
+      />
+      <Typography.Text type="secondary">
+        實收營收：購買在購買時間記售價，退費在退費時間記全額（只有一堂都還沒上過的購買能退費），所以某個月的退費可能是更早以前的購買。分院是客戶的所屬分院。和「治療師業績」不同：業績是完課時才以單堂價認列。
       </Typography.Text>
     </Space>
   )

@@ -27,11 +27,12 @@ export function purchaseStatus(p: Purchase): PurchaseStatus {
 }
 
 /**
- * 不能退費的原因；null 表示可以按退費（最終仍以 usp_refund 為準，例如還有已預約的會被 50804 擋下）。
- * 剩餘 0 堂代表已用堂數（booked + completed）= 總堂數：不是全數完課（50805），就是還有已預約（50804），都不能退。
+ * 不能退費的原因；null 表示可以按退費（最終以 usp_refund 為準）。
+ * 退費一律全額退，只有一堂都還沒用的購買能退：已用堂數（booked + completed）> 0 時，
+ * 不是有完課（50805，不能退），就是有已預約（50804，取消後才能退）。
  */
 export function refundBlockedReason(p: Purchase): string | null {
   if (p.refund_at) return '已經退費'
-  if (p.remaining_count <= 0) return '堂數已用完：全部完課的不能退費；還有已預約的，要先取消才能退'
+  if (p.used_count > 0) return '退費是全額退，只有還沒上課的能退：上過課的不能退費；只有已預約的，取消預約後才能退'
   return null
 }

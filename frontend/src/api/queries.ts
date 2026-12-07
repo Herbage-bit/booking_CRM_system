@@ -18,6 +18,8 @@ import type {
   Purchase,
   PurchaseStatus,
   RebuyReport,
+  RevenueGroup,
+  RevenueReport,
   SlotInput,
   Therapy,
 } from './types'
@@ -313,6 +315,21 @@ export function usePerformance(filter: PerformanceFilter) {
   return useQuery({
     queryKey: ['reports', 'performance', filter],
     queryFn: () => api<PerformanceReport>('/reports/performance', { query: { ...filter } }),
+    placeholderData: (previous) => previous,
+  })
+}
+
+export interface RevenueFilter {
+  from: string
+  to: string
+  group_by: RevenueGroup
+  clinic_id?: number
+}
+
+export function useRevenue(filter: RevenueFilter) {
+  return useQuery({
+    queryKey: ['reports', 'revenue', filter],
+    queryFn: () => api<RevenueReport>('/reports/revenue', { query: { ...filter } }),
     placeholderData: (previous) => previous,
   })
 }

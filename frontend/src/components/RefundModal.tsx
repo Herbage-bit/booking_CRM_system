@@ -2,6 +2,7 @@
 
 import { useRefund } from '../api/queries'
 import type { Purchase } from '../api/types'
+import { formatMoney } from '../lib/labels'
 import ReasonModal from './ReasonModal'
 
 interface Props {
@@ -15,7 +16,11 @@ export default function RefundModal({ purchase, onClose }: Props) {
     <ReasonModal
       open={purchase !== null}
       title={purchase ? `退費：${purchase.client_name}・${purchase.list_name}` : '退費'}
-      description="退費後不能恢復，這筆購買也不能再約課。還有「已預約」的時段要先取消；部分完課可以退，全部完課則不能退。已完課的堂數照樣算治療師業績。"
+      description={
+        purchase
+          ? `退還全額 $${formatMoney(purchase.price)}。退費後不能恢復，這筆購買也不能再約課。只有還沒上過課的購買能退費。`
+          : undefined
+      }
       okText="確認退費"
       danger
       placeholder="退費原因（選填）"

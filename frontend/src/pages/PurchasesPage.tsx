@@ -155,7 +155,8 @@ export default function PurchasesPage() {
               phone,
               therapy,
               price,
-              // 退費前要先取消 booked、退費後也不能再約，已用堂數就是完課堂數
+              // 退費前要先取消 booked、退費後也不能再約，已用堂數就是完課堂數。
+              // 現在有完課就不能退（50805），所以新的退費都是 0；規則改之前的退費可能有完課
               { ...usage, title: '已完課 / 總堂數' },
               { title: '原因', dataIndex: 'refund_reason', render: (v: string | null) => v ?? muted },
               { title: '經手人', dataIndex: 'refund_operator_name' },
