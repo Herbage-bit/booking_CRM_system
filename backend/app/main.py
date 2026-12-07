@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException  # 也涵蓋路由不存在的 40
 from . import db
 from .config import settings
 from .errors import BusinessError, business_error_handler
-from .routers import bookings, clients, masters
+from .routers import bookings, clients, masters, purchases, reports
 
 logging.basicConfig(level=logging.INFO)
 
@@ -55,3 +55,5 @@ def health():
 app.include_router(masters.router, prefix="/api")
 app.include_router(bookings.router, prefix="/api")
 app.include_router(clients.router, prefix="/api")
+app.include_router(purchases.router, prefix="/api")
+app.include_router(reports.router, prefix="/api")

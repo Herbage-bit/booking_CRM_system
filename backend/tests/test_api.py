@@ -144,3 +144,50 @@ def test_cannot_move_booked_slot_to_other_clinic(client):
     )
     assert r.status_code == 409
     assert r.json()["code"] == 50212
+
+
+# ---------- 治療紀錄 ----------
+
+
+def _booking_with_status(client, status: str) -> dict:
+    start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    params = {"from": (start - timedelta(days=30)).isoformat(), "to": (start + timedelta(days=30)).isoformat()}
+    return client.get("/api/bookings", params={**params, "status": [status]}).json()[0]
+
+
+def test_therapy_record_only_in_detail(client):
+    done = _booking_with_status(client, "completed")
+    assert "therapy_record" not in done  # 日曆列表不帶
+    assert "therapy_record" in client.get(f"/api/bookings/{done['booking_id']}").json()
+
+
+def test_therapy_record_requires_operator(client):
+    done = _booking_with_status(client, "completed")
+    r = client.post(f"/api/bookings/{done['booking_id']}/therapy-record", json={"therapy_record": "x"})
+    assert r.status_code == 401
+
+
+def test_therapy_record_rejects_blank(client):
+    done = _booking_with_status(client, "completed")
+    r = client.post(f"/api/bookings/{done['booking_id']}/therapy-record", json={"therapy_record": "   "}, headers=OPERATOR)
+    assert r.status_code == 409
+    assert r.json()["code"] == 50902
+
+
+def test_therapy_record_requires_completed(client):
+    booked = _booking_with_status(client, "booked")
+    r = client.post(f"/api/bookings/{booked['booking_id']}/therapy-record", json={"therapy_record": "x"}, headers=OPERATOR)
+    assert r.status_code == 409
+    assert r.json()["code"] == 50904
+
+
+def test_therapy_record_missing_booking(client):
+    r = client.post("/api/bookings/999999999/therapy-record", json={"therapy_record": "x"}, headers=OPERATOR)
+    assert r.status_code == 404
+    assert r.json()["code"] == 50903
+
+
+def test_therapy_record_too_long(client):
+    done = _booking_with_status(client, "completed")
+    r = client.post(f"/api/bookings/{done['booking_id']}/therapy-record", json={"therapy_record": "字" * 2001}, headers=OPERATOR)
+    assert r.status_code == 422

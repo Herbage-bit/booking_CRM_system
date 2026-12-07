@@ -9,7 +9,7 @@ GO
 	執行：sqlcmd -S localhost -E -C -b -I -f 65001 -i db/seed/seed_mock_data.sql
 	（-I：QUOTED_IDENTIFIER ON；-f 65001：檔案是 UTF-8，不加的話中文會被當成 cp950 讀錯）
 
-	日期都相對於執行當天，任何時候重灌，畫面上都是「過去約 4 個月的歷史 + 未來 3 週的預約」。
+	日期都相對於執行當天，任何時候重灌，畫面上都是「過去約 5 個月的歷史 + 未來 3 週的預約」。
 
 	寫入方式：
 	- 基本資料（分院、身份、員工、療程、客戶）直接 INSERT，並指定編號，方便開發時引用：
@@ -27,12 +27,14 @@ GO
 	- 分院：台北、台中、台南，以及已停業的高雄（測試 closed_on 篩選）
 	- 治療師：blueprint 的 9 位，加上已離職的 Leo（台中，20 天前離職，只有離職前的歷史）
 	- 療程：徒手治療、高階儀器、徒手治療五堂，以及已停售的「徒手治療五堂（舊價）」（停售前有人買過）
-	- 客戶 31 位：1–27 有歷史紀錄，其中約 2/3 今天回購（SP）並約好未來的課；28–30 是今天才建檔、今天購課的新客戶；
-	  31 是客戶 1 到另一間分院重新建檔（同姓名、同電話，不同 client_id 與分院；客戶資料依分院隔離，見 V011）
+	- 客戶 49 位：1–27 有歷史紀錄，其中約 2/3 今天回購（SP）並約好未來的課；28–30 是今天才建檔、今天購課的新客戶；
+	  31 是客戶 1 到另一間分院重新建檔（同姓名、同電話，不同 client_id 與分院；客戶資料依分院隔離，見 V011）；
+	  32–49 只有過去的紀錄（每間營業中分院 6 位，各買 3–4 次），讓每間分院今天之前的時段多 60 筆以上
 	  每 3 位有 1 位綁定 LINE；每 7 位有 1 位沒留電話；每 4 位有 1 位沒留 email（客戶 31 與客戶 1 同 email，不同分院可以重複）
 	- 員工 email：<帳號>@example.com（example.com 是保留網域，不會寄到真的信箱）
 	- 預約狀態：大多完課，約 6% 爽約、6% 客戶取消（時段回到 pending，沒人再約）、3% 治療師取消
-	- 退費 2 筆（客戶 13、22，五堂課上完 2 堂後退費）
+	- 退費 8 筆，每間分院至少 2 筆（客戶 13、22 退費後不再來；32–49 中 6 位第 2 筆購買退費後照常回購）：
+	  退費一律全額退，只有一堂都還沒上過的購買能退（usp_refund 50805），所以都是第一堂客戶取消、隔天退費
 	- 未來 2 週每位在職治療師約 1/3 的時段開放預約；另有客戶取消、治療師撤時段、改期各幾筆（走 SP）
 */
 
@@ -144,10 +146,56 @@ FROM (VALUES
 ) AS v (id, name, sex);
 SET IDENTITY_INSERT dbo.client OFF;
 
+-- 客戶 31：客戶 1 到另一間分院重新建檔（SP）。先在這裡建檔讓編號固定是 31，購課與約課在 4-1。
+-- 電話、email 只在同一分院內不可重複，所以同一支電話、同一個 email 可以再建一筆。
+DECLARE @dup_name NVARCHAR(20), @dup_phone NVARCHAR(20), @dup_email NVARCHAR(254), @dup_sex NVARCHAR(10), @dup_birth DATE,
+	@dup_home INT, @dup_clinic INT, @dup_client INT;
+
+SELECT @dup_name = client_name, @dup_phone = phone, @dup_email = email, @dup_sex = sex, @dup_birth = birth_on, @dup_home = clinic_visit
+FROM dbo.client WHERE client_id = 1;
+
+SELECT TOP (1) @dup_clinic = clinic_id
+FROM dbo.clinic
+WHERE closed_on IS NULL AND clinic_id <> @dup_home
+ORDER BY clinic_id;
+
+EXEC dbo.usp_add_client
+	@client_name = @dup_name, @clinic_visit = @dup_clinic, @phone = @dup_phone, @email = @dup_email,
+	@sex = @dup_sex, @birth_on = @dup_birth,
+	@client_id = @dup_client OUTPUT;
+
+-- 客戶 32–49：只有過去紀錄的客戶（每間營業中分院 6 位），讓歷史畫面與報表的資料多一點。
+-- 電話、email、LINE、生日的規則同客戶 1–30
+SET IDENTITY_INSERT dbo.client ON;
+INSERT dbo.client (client_id, client_name, position_id, phone, email, sex, birth_on, clinic_visit, first_visit_on, line_id)
+SELECT
+	v.id, v.name, 3,
+	CASE WHEN v.id % 7 = 0 THEN NULL
+		 ELSE CONCAT(N'0912', RIGHT(CONCAT(N'000000', v.id * 7919), 6)) END,
+	CASE WHEN v.id % 4 = 0 THEN NULL ELSE CONCAT(N'client', v.id, N'@example.com') END,
+	v.sex,
+	DATEADD(DAY, -(v.id * 53 % 365), DATEADD(YEAR, -(22 + v.id * 7 % 48), @today)),
+	(v.id - 1) % 3 + 1,
+	@today,
+	CASE WHEN v.id % 3 = 0
+		 THEN CONCAT(N'U', LOWER(CONVERT(VARCHAR(32), HASHBYTES('MD5', CONCAT('seed-line-', v.id)), 2))) END
+FROM (VALUES
+	(32, N'林佳蓉', N'female'), (33, N'陳冠霖', N'male'),   (34, N'黃詩婷', N'female'),
+	(35, N'吳承翰', N'male'),   (36, N'張雅筑', N'female'), (37, N'李宗憲', N'male'),
+	(38, N'王怡萱', N'female'), (39, N'劉家銘', N'male'),   (40, N'蔡佩君', N'female'),
+	(41, N'楊子豪', N'male'),   (42, N'許心怡', N'female'), (43, N'鄭凱文', N'male'),
+	(44, N'謝宜庭', N'female'), (45, N'郭俊廷', N'male'),   (46, N'洪雅琳', N'female'),
+	(47, N'曾國峰', N'male'),   (48, N'邱思妤', N'female'), (49, N'廖柏宇', N'male')
+) AS v (id, name, sex);
+SET IDENTITY_INSERT dbo.client OFF;
+
 -- =====================================================================
--- 2. 客戶 1–27：購買與預約歷程
---    每位客戶依序購買 1–3 次，上完一筆才買下一筆。每堂間隔一週，同一客戶固定偏好的時段，
+-- 2. 客戶 1–27、32–49：購買與預約歷程
+--    每位客戶依序購買 1–3 次（32–49 是 3–4 次），上完一筆才買下一筆。每堂間隔一週，同一客戶固定偏好的時段，
 --    被占用就往後找。結束時間早於現在的寫成最終狀態（直接 INSERT），晚於現在的走 SP。
+--    32–49 只有過去的紀錄：歷史從更早開始（約 5 個月前），不在今天回購，昨天以後的堂數留著不約。
+--    退費（一律全額退，只有一堂都還沒上過的購買能退）：第一堂客戶取消，隔天退費。
+--    客戶 13、22 的第一筆五堂課退費後就不再來；32–49 每間分院 2 位（35–37、44–46）第 2 筆購買退費，之後照常回購。
 -- =====================================================================
 DECLARE
 	@c INT = 1, @clinic INT, @n_purchase INT, @k INT, @pref INT, @stop_client BIT,
@@ -158,14 +206,26 @@ DECLARE
 	@created DATETIME2(3), @booked DATETIME2(3), @ref DATETIME2(3), @final_at DATETIME2(3),
 	@h INT, @status NVARCHAR(20), @canceled_by NVARCHAR(10), @reason NVARCHAR(200), @note NVARCHAR(200),
 	@booking_id BIGINT, @last_end DATETIME2(0), @refund_at DATETIME2(3),
-	@is_current BIT;
+	@is_current BIT, @past_only BIT, @refund_case BIT;
 
-WHILE @c <= 27
+WHILE @c <= 49
 BEGIN
+	-- 28–30 今天才建檔（第 4 節）、31 是客戶 1 的另一間分院（4-1），沒有歷史
+	IF @c BETWEEN 28 AND 31
+	BEGIN
+		SET @c += 1;
+		CONTINUE;
+	END;
+
 	SELECT @clinic = clinic_visit FROM dbo.client WHERE client_id = @c;
-	SET @n_purchase = CASE @c % 4 WHEN 1 THEN 2 WHEN 2 THEN 3 ELSE 1 END;
+	SET @past_only = CASE WHEN @c >= 32 THEN 1 ELSE 0 END;
+	SET @n_purchase = CASE
+		WHEN @past_only = 1 THEN 3 + @c % 2
+		ELSE CASE @c % 4 WHEN 1 THEN 2 WHEN 2 THEN 3 ELSE 1 END END;
 	SET @pref = @c % 8;
-	SET @pday = DATEADD(DAY, (@c * 4) % 40, @hist_start);
+	SET @pday = CASE
+		WHEN @past_only = 1 THEN DATEADD(DAY, (@c * 13) % 100 - 30, @hist_start)  -- 約 5 個月前到 2 個月前開始，近幾個月也有新購買
+		ELSE DATEADD(DAY, (@c * 4) % 40, @hist_start) END;
 	SET @k = 1;
 	SET @stop_client = 0;
 
@@ -175,6 +235,9 @@ BEGIN
 
 		-- 前一筆的課還沒上完（下一次購買落在未來）：不再買
 		IF @pday > @today BREAK;
+
+		-- 只有過去紀錄的客戶：買完預定的次數，或下一次購買太接近今天，就不再買
+		IF @past_only = 1 AND (@k > @n_purchase OR @pday >= DATEADD(DAY, -3, @today)) BREAK;
 
 		-- 歷史購買都排完（或下一筆剛好落在今天）：約 2/3 的客戶今天回購，透過 SP 購買，之後的課也走 SP
 		SET @is_current = CASE WHEN @k > @n_purchase OR @pday = @today THEN 1 ELSE 0 END;
@@ -188,6 +251,10 @@ BEGIN
 		SET @list = CASE (@c + @k) % 4 WHEN 0 THEN 1 WHEN 1 THEN 2 ELSE 3 END;
 		IF @list = 3 AND @c % 2 = 0 AND @pday < @old_price_retired_on SET @list = 4;
 		SELECT @session_count = session_count FROM dbo.therapy_list WHERE list_id = @list;
+		SET @refund_case = CASE
+			WHEN @is_current = 0
+			 AND ((@c IN (13, 22) AND @list IN (3, 4)) OR (@past_only = 1 AND (@c - 32) / 3 IN (1, 4) AND @k = 2))
+			THEN 1 ELSE 0 END;
 
 		-- 購買的操作者：偶數號客戶由管理員（櫃台）建立，奇數號由購買當天的主治療師建立
 		SELECT @op = t.employee_id
@@ -226,7 +293,7 @@ BEGIN
 		WHILE @used < @session_count AND @i < 20
 		BEGIN
 			IF DATEDIFF(DAY, '19000107', @day) % 7 = 0 SET @day = DATEADD(DAY, 1, @day);
-			IF @day > @future_end
+			IF @day > @future_end OR (@past_only = 1 AND @day >= @today)
 			BEGIN
 				SET @stop_client = 1;  -- 剩下的堂數留著不約（畫面上看得到剩餘堂數）
 				BREAK;
@@ -303,6 +370,12 @@ BEGIN
 					WHEN @h < 15 THEN N'canceled'
 					ELSE N'completed' END;
 				SET @canceled_by = CASE WHEN @status = N'canceled' THEN CASE WHEN @h < 12 THEN N'client' ELSE N'employee' END END;
+				-- 退費情境：第一堂客戶取消（之後隔天退費，見下方）
+				IF @refund_case = 1 AND @i = 0 AND @end <= @now
+				BEGIN
+					SET @status = N'canceled';
+					SET @canceled_by = N'client';
+				END;
 				SET @final_at = CASE @status
 					WHEN N'completed' THEN CASE WHEN DATEADD(MINUTE, 5, @end) < @now THEN DATEADD(MINUTE, 5, @end) ELSE @now END
 					WHEN N'no_show'   THEN DATEADD(MINUTE, 15, @start)
@@ -357,21 +430,21 @@ BEGIN
 
 			SET @last_end = @end;
 
-			-- 退費：客戶 13、22 的五堂課上完 2 堂後退費（退費時間要已經過去）
-			IF @c IN (13, 22) AND @list IN (3, 4) AND @completed = 2 AND @used = 2
+			-- 退費：第一堂客戶取消後隔天退費（一堂都還沒上過，比照 usp_refund 的 50804、50805；退費時間要已經過去）
+			IF @refund_case = 1 AND @i = 0 AND @end <= @now AND @completed = 0 AND @used = 0
+			   AND DATEADD(DAY, 2, CAST(CAST(@final_at AS DATE) AS DATETIME2(3))) < @now
 			BEGIN
-				SET @refund_at = DATEADD(DAY, 3, DATEADD(HOUR, 11, CAST(@day AS DATETIME2(3))));
-				IF @refund_at < @now
-				BEGIN
-					UPDATE dbo.client_purchased
-					SET refund_at = @refund_at,
-						refund_operator = @admin,
-						refund_reason = N'客戶搬家，無法繼續上課'
-					WHERE purchased_id = @purchased_id;
+				SET @refund_at = DATEADD(MINUTE, 660 + @c * 7 % 240, CAST(DATEADD(DAY, 1, CAST(@final_at AS DATE)) AS DATETIME2(3)));  -- 隔天營業時間
+				UPDATE dbo.client_purchased
+				SET refund_at = @refund_at,
+					refund_operator = @admin,
+					refund_reason = CASE
+						WHEN @past_only = 0 THEN N'客戶搬家，無法繼續上課'
+						ELSE CHOOSE(@c / 3 % 3 + 1, N'工作調動，時間無法配合', N'改到離家近的診所', N'身體狀況改變，醫師建議暫停') END
+				WHERE purchased_id = @purchased_id;
 
-					SET @stop_client = 1;
-					BREAK;
-				END;
+				IF @past_only = 0 SET @stop_client = 1;  -- 客戶 13、22 退費後就不再來
+				BREAK;
 			END;
 
 			SET @day = DATEADD(DAY, 7, @day);
@@ -477,25 +550,8 @@ BEGIN
 END;
 
 -- =====================================================================
--- 4-1. 同一個人到另一間分院（SP）：客戶 1 在下一間營業中的分院重新建檔、購課、約課。
---      電話、email 只在同一分院內不可重複，所以同一支電話、同一個 email 可以再建一筆。
+-- 4-1. 同一個人到另一間分院（SP）：客戶 31（第 1 節已建檔，是客戶 1 在另一間分院的資料）今天購課、約課。
 -- =====================================================================
-DECLARE @dup_name NVARCHAR(20), @dup_phone NVARCHAR(20), @dup_email NVARCHAR(254), @dup_sex NVARCHAR(10), @dup_birth DATE,
-	@dup_clinic INT, @dup_client INT;
-
-SELECT @dup_name = client_name, @dup_phone = phone, @dup_email = email, @dup_sex = sex, @dup_birth = birth_on, @clinic = clinic_visit
-FROM dbo.client WHERE client_id = 1;
-
-SELECT TOP (1) @dup_clinic = clinic_id
-FROM dbo.clinic
-WHERE closed_on IS NULL AND clinic_id <> @clinic
-ORDER BY clinic_id;
-
-EXEC dbo.usp_add_client
-	@client_name = @dup_name, @clinic_visit = @dup_clinic, @phone = @dup_phone, @email = @dup_email,
-	@sex = @dup_sex, @birth_on = @dup_birth,
-	@client_id = @dup_client OUTPUT;
-
 EXEC dbo.usp_purchase_course
 	@client_id = @dup_client, @purchased_list_id = 1, @operator = @admin,
 	@purchased_id = @purchased_id OUTPUT;

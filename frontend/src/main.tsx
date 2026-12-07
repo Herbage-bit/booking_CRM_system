@@ -22,6 +22,8 @@ const theme: ThemeConfig = {
       iconSize: 18,
       collapsedIconSize: 20,
       darkItemBg: '#0b2f6b',
+      // 子選單（客戶 → 客戶列表、療程管理）展開時的底色：比側邊欄略深
+      darkSubMenuItemBg: '#082553',
       darkItemSelectedBg: '#0066ff',
       darkItemColor: 'rgba(255, 255, 255, 0.78)',
       darkItemHoverColor: '#fff',

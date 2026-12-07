@@ -11,11 +11,13 @@ interface Props {
   okText: string
   danger?: boolean
   placeholder?: string
+  /** 對應資料庫欄位長度，預設 200（booking_log.reason） */
+  maxLength?: number
   onSubmit: (reason: string | undefined) => Promise<unknown>
   onClose: () => void
 }
 
-export default function ReasonModal({ open, title, description, okText, danger, placeholder, onSubmit, onClose }: Props) {
+export default function ReasonModal({ open, title, description, okText, danger, placeholder, maxLength = 200, onSubmit, onClose }: Props) {
   const { message } = App.useApp()
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -48,7 +50,7 @@ export default function ReasonModal({ open, title, description, okText, danger, 
       <Input.TextArea
         value={reason}
         onChange={(e) => setReason(e.target.value)}
-        maxLength={200}
+        maxLength={maxLength}
         showCount
         rows={3}
         placeholder={placeholder ?? '原因（選填）'}

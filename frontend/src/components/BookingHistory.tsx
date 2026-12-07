@@ -24,6 +24,10 @@ const ACTION_COLOR: Record<BookingLog['action'], string> = {
   no_show: 'orange',
 }
 
+/** usp_save_therapy_record 寫的 log：action 是 update、reason 固定是這句，歷程裡顯示成「寫治療紀錄」 */
+const THERAPY_RECORD_REASON = '寫治療紀錄'
+const isTherapyRecord = (l: BookingLog) => l.action === 'update' && l.reason === THERAPY_RECORD_REASON
+
 const slot = (l: BookingLog) => formatRange(l.started_at, l.ended_at, 'MM/DD (dd)')
 
 function changes(log: BookingLog, prev: BookingLog | undefined): string[] {
@@ -51,12 +55,12 @@ export default function BookingHistory({ bookingId }: { bookingId: number }) {
   return (
     <Timeline
       items={data.map((log, i) => ({
-        color: ACTION_COLOR[log.action],
+        color: isTherapyRecord(log) ? 'cyan' : ACTION_COLOR[log.action],
         content: (
           <div>
             <div>
-              <strong>{ACTION_LABEL[log.action]}</strong>
-              {log.from_status && (
+              <strong>{isTherapyRecord(log) ? THERAPY_RECORD_REASON : ACTION_LABEL[log.action]}</strong>
+              {log.from_status && !isTherapyRecord(log) && (
                 <Tag style={{ marginLeft: 8 }}>
                   {STATUS_LABEL[log.from_status]} → {STATUS_LABEL[log.to_status]}
                 </Tag>
@@ -68,7 +72,7 @@ export default function BookingHistory({ bookingId }: { bookingId: number }) {
             {changes(log, data[i - 1]).map((c) => (
               <div key={c}>{c}</div>
             ))}
-            {log.reason && <div>原因：{log.reason}</div>}
+            {log.reason && !isTherapyRecord(log) && <div>原因：{log.reason}</div>}
             {log.note && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {log.note}

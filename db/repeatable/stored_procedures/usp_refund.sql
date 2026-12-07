@@ -6,6 +6,7 @@ GO
 	2. 現在的booking裡面是否有用這筆資料booked中的預約(要先取消才能退費)
 	3. 操作者檢查
 	4. 是否退費過
+	5. 是否已有完課（退費一律全額退，所以上過課的不能退）
 */
 CREATE OR ALTER PROCEDURE dbo.usp_refund
 	@purchased_id BIGINT,
@@ -19,7 +20,8 @@ BEGIN
 	DECLARE 
 		@client_id INT,
 		@now DATETIME2(3) = SYSDATETIME(),
-		@refund_at DATETIME2(3);
+		@refund_at DATETIME2(3),
+		@session_used INT;
 		
 	SET @refund_reason = NULLIF(TRIM(@refund_reason),N'');
 
@@ -30,10 +32,10 @@ BEGIN
 		BEGIN TRY
 			BEGIN TRAN
 				SELECT 
-					@client_id = client_id,
-					@refund_at = refund_at
-				FROM dbo.client_purchased WITH(UPDLOCK) 
-				WHERE purchased_id = @purchased_id;
+					@client_id = cp.client_id,
+					@refund_at = cp.refund_at
+				FROM dbo.client_purchased AS cp WITH(UPDLOCK) 
+				WHERE cp.purchased_id = @purchased_id;
 
 				IF @client_id IS NULL
 					THROW 50802,N'該筆訂單不存在，無法退費',1;
@@ -48,6 +50,17 @@ BEGIN
 					WHERE purchased_id = @purchased_id AND status=N'booked'
 							)
 				THROW 50804,N'請先取消還存在的預約，再退費',1;
+
+				--- 檢查是否已有完課 ---
+				-- 退費一律退全額（vw_revenue_detail 以售價記負數），上過的課照算治療師業績，
+				-- 所以只要上過一堂就不能退。
+				-- 扣堂規則（booked、completed）只在 fn_get_used_session_count 定義；
+				-- 上面已擋掉 booked，所以這裡的 used_count 就是完課堂數（no_show 不扣堂）
+				SELECT @session_used = f.used_count
+				FROM dbo.fn_get_used_session_count(@purchased_id) AS f;
+
+				IF @session_used > 0
+					THROW 50805, N'已有完課紀錄，無法退費',1;
 
 				UPDATE dbo.client_purchased 
 				SET refund_at = @now,
