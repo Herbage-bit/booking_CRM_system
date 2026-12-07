@@ -20,6 +20,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50701–50799 | `usp_purchase_course` | 購買療程 |
 | 50801–50899 | `usp_refund` | 退費 |
 | 50901–50999 | `usp_save_therapy_record` | 寫治療紀錄 |
+| 51001–51099 | `usp_add_employee` | 新增員工（管理員） |
+| 51101–51199 | `usp_update_employee` | 修改員工資料、轉調分院、登記離職（管理員） |
 
 代碼一經使用就不要改變意義；檢查拿掉後，該代碼保留不再重複使用。
 
@@ -70,8 +72,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50201 | 操作者不存在或已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
 | 50202 | 結束時間必須晚於開始時間 | `@ended_at` ≤ `@started_at` | transaction 前 |
 | 50203 | 不可改到過去的時段 | `@started_at` ≤ 現在 | transaction 前 |
-| 50204 | 治療師不存在 | `@employee_id` 不存在 | transaction 前 |
-| 50205 | 治療師已離職 | `@employee_id` 的 `resigned_on` 不為 NULL（與 50003 相同） | transaction 前 |
+| 50204 | 治療師不存在 | `@employee_id` 不存在 | transaction 內（鎖新治療師：`UPDLOCK`，在鎖時段之前） |
+| 50205 | 治療師已離職 | `@employee_id` 的 `resigned_on` 不為 NULL（與 50003 相同） | transaction 內（鎖新治療師：`UPDLOCK`，在鎖時段之前） |
 | 50206 | 該時段不存在 | `@booking_id` 不存在 | transaction 內（鎖時段：`UPDLOCK`） |
 | 50207 | 只有開放中或已預約的時段可以修改 | 時段 `status` 不是 pending 或 booked | transaction 內（鎖時段：`UPDLOCK`） |
 | 50208 | 該時段已開始，不可修改 | 原時段 `started_at` ≤ 現在 | transaction 內（鎖時段：`UPDLOCK`） |
@@ -82,7 +84,9 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 檢查順序：50201 → 50202 → 50203 → 50204 → 50205 → 50206 → 50207 → 50208 → 50209 → 50210 → 50212 → 50211
 
-鎖的順序：時段（booking）→ 客戶（client）。客戶由原本的購買紀錄取得，不由外部傳入。兩項重疊檢查都要排除這筆時段本身，否則時間只挪一點就會撞到自己。
+鎖的順序：新治療師（employee）→ 時段（booking）→ 客戶（client）。客戶由原本的購買紀錄取得，不由外部傳入。
+
+50204、50205 放在 transaction 內、先 `UPDLOCK` 鎖住新治療師再讀離職日與分院（原本在 transaction 前、不加鎖）。`usp_update_employee` 登記離職或轉院時也先 `UPDLOCK` 鎖員工，這裡會等它 COMMIT 後才讀到新值；不鎖的話會讀到舊的離職日，把已預約的時段改派給剛登記離職的治療師（以兩個連線實測過：修正前改派成功，修正後等對方 COMMIT 後拿到 50205）。分院也一起在鎖內讀，同時轉院時時段的分院不會用到舊值。兩支 SP 都是 employee → booking，不會 deadlock。兩項重疊檢查都要排除這筆時段本身，否則時間只挪一點就會撞到自己。
 
 ## `usp_change_booking_purchase`（503xx）
 
@@ -221,6 +225,64 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 檢查順序：50901 → 50902 → 50903 → 50904 → 50905
 
 一堂課一份紀錄，用附加的方式寫：第一次寫就是這一段，之後補寫或增減的內容空一行接在原本的後面，不覆蓋。每一段開頭標上 `[yyyy-mm-dd hh:mi 操作者姓名]`。讀取預約時加 `UPDLOCK`，兩個人同時補寫會排隊，後寫的接在先寫的後面，不會互相蓋掉。附加後的長度用 `NVARCHAR(MAX)` 計算，超過 2000 字擋下 50905，而不是被截斷；訊息裡的 N 是扣掉原本紀錄與開頭標記後這次還能寫的字數（最少 0）。完課後仍可補寫。依規定同一個 transaction 寫一筆 `booking_log`：`action` = `update`、狀態不變（`completed` → `completed`）、`reason` = `寫治療紀錄`，快照照抄預約目前的值；紀錄內容只存在 `booking.therapy_record`，log 只記誰在何時寫的。
+
+## `usp_add_employee`（510xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 51001 | 操作者不存在、已離職或不是管理員 | `@operator` 不存在、`position_id` 不是 1，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 51002 | 員工姓名不可空白 | `@employee_name` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 51003 | 登入帳號不可空白 | `@username` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 51004 | 密碼雜湊格式不正確 | `@password_hash` 為 NULL、長度不是 60，或不是 `$2a$` / `$2b$` / `$2y$` + 兩位數 cost 開頭（擋掉誤傳的明碼） | transaction 前 |
+| 51005 | 職位只能是管理員或員工 | `@position_id` 為 NULL 或不是 1 / 2（3 是客戶） | transaction 前 |
+| 51006 | 性別需要是 male、female 或 unknown | `@sex` 為 NULL 或不是 male / female / unknown | transaction 前 |
+| 51007 | 出生日不可晚於今天 | `@birth_on` 為 NULL 或晚於今天 | transaction 前 |
+| 51008 | email 不可空白 | `@email` 為 NULL 或去掉空白後是空字串（員工 email 必填，V012） | transaction 前 |
+| 51009 | email 格式不正確 | 同 50509 | transaction 前 |
+| 51010 | 到職日不可空白 | `@on_board_date` 為 NULL | transaction 前 |
+| 51011 | 到職日不可早於出生日 | `@on_board_date` < `@birth_on` | transaction 前 |
+| 51012 | 分院不存在 | `@clinic_id` 不存在 | transaction 前 |
+| 51013 | 分院已停業 | `@clinic_id` 的 `closed_on` 不為 NULL（與 50507 相同） | transaction 前 |
+| 51014 | 此登入帳號已存在 | 已有員工的 `username` 等於 `@username` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_employee_username` 只鎖該帳號） |
+| 51015 | 已有其他員工使用這個 email | 已有員工的 `email` 等於 `@email`（全系統，不分分院） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_employee_email` 只鎖該 email） |
+
+檢查順序：51001 → 51002 → 51003 → 51004 → 51005 → 51006 → 51007 → 51008 → 51009 → 51010 → 51011 → 51012 → 51013 → 51014 → 51015
+
+密碼由後端以 bcrypt 雜湊後傳入 `@password_hash`，SP 不經手明碼（SQL Server 沒有 bcrypt，明碼也可能出現在 trace 或錯誤 log）；51004 只確認格式，密碼強度由後端檢查。`@employee_name`、`@username`、`@email`、`@phone` 會先去掉前後空白，空字串視為 NULL；電話選填、不檢查重複（登入用 `username`）。到職日可以是未來（先建檔、之後才到職）。
+
+`HOLDLOCK` 只鎖查詢到的範圍，鎖 email 不會保護 username，所以兩個唯一欄位要各自在自己的唯一索引上檢查、各鎖一次。鎖的順序固定為 `username` → `email`；之後的 `usp_update_employee` 也要照這個順序，避免 deadlock。不合併成 `WHERE username = ? OR email = ?`：跨兩個索引的 `OR` 可能變成掃 clustered index，`HOLDLOCK` 就會鎖住整張表。
+
+## `usp_update_employee`（511xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 51101 | 操作者不存在、已離職或不是管理員 | 同 51001 | transaction 前 |
+| 51102 | 員工姓名不可空白 | `@employee_name` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 51103 | 職位只能是管理員或員工 | `@position_id` 為 NULL 或不是 1 / 2 | transaction 前 |
+| 51104 | 性別需要是 male、female 或 unknown | `@sex` 為 NULL 或不是 male / female / unknown | transaction 前 |
+| 51105 | 出生日不可晚於今天 | `@birth_on` 為 NULL 或晚於今天 | transaction 前 |
+| 51106 | email 不可空白 | `@email` 為 NULL 或去掉空白後是空字串 | transaction 前 |
+| 51107 | email 格式不正確 | 同 50509 | transaction 前 |
+| 51108 | 到職日不可空白 | `@on_board_date` 為 NULL | transaction 前 |
+| 51109 | 到職日不可早於出生日 | `@on_board_date` < `@birth_on` | transaction 前 |
+| 51110 | 離職日不可早於到職日 | `@resigned_on` < `@on_board_date`（同 `ck_employee_resign_on_later_than_onboard`，先擋以回傳中文訊息） | transaction 前 |
+| 51111 | 分院不存在 | `@clinic_id` 不存在 | transaction 前 |
+| 51112 | 員工不存在 | `@employee_id` 不存在 | transaction 內（鎖員工：`UPDLOCK`） |
+| 51113 | 不可轉到已停業的分院 | `@clinic_id` 與員工目前的分院不同，且 `closed_on` 不為 NULL | transaction 內（鎖員工後比較目前的分院） |
+| 51114 | 已有其他員工使用這個 email | 其他員工（排除自己）的 `email` 等於 `@email` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_employee_email` 只鎖該 email） |
+| 51115 | 離職日（含）之後還有已預約的時段，請先改派或取消 | `@resigned_on` 不為 NULL，且這位員工有 `started_at` ≥ `@resigned_on` 的 `booked` 時段 | transaction 內（`UPDLOCK, HOLDLOCK`，經 `ix_booking_employee_id_started_at` 只鎖離職日之後的範圍） |
+
+檢查順序：51101 → 51102 → 51103 → 51104 → 51105 → 51106 → 51107 → 51108 → 51109 → 51110 → 51111 → 51112 → 51113 → 51114 → 51115
+
+整筆覆蓋：每個欄位都要傳目前的值，NULL 不代表「不改」。`@resigned_on` 傳 NULL 就是撤銷離職，`@phone` 傳 NULL 或空白就是清掉電話。不改 `username` 與密碼。已登記離職的員工也可以修改（修正或撤銷離職日）。
+
+停業只在轉院時檢查（51113）：整筆覆蓋時 `@clinic_id` 一定會傳，留在原分院時傳的就是目前的分院；分院停業後，那邊的員工仍要能修改資料、登記離職，所以不擋。轉院只影響之後新開的時段，已開的時段分院不變。
+
+51115 與 50110 同樣以 `started_at` 判斷，`DATE` 與 `DATETIME2` 比較時視為當天 00:00，所以包含離職日當天。條件不用 `CAST` 包欄位，才能經索引只鎖「這位治療師、離職日之後」的範圍（不然會鎖住他全部的時段）。空的 `pending` 時段不擋：離職日之後的時段已經不能預約（50110）；要不要自動取消仍待決定。
+
+為什麼要鎖 `booking`：員工那一列的 `UPDLOCK` 擋不住 `usp_booking_client`，它讀員工的離職日只拿 S 鎖，跟 U 鎖相容，會讀到舊值而預約成功。在 `booking` 加範圍鎖後，兩邊會排隊：這裡先鎖，預約就等這裡完成、讀到新的離職日被 50110 擋下；預約先鎖，這裡就等預約完成、看到那筆 `booked` 擋下 51115。鎖的順序是 `employee` → `booking`，`usp_booking_client` 是 `booking` → `employee`（只讀、不等），不會 deadlock。不改成讓 `usp_booking_client` 讀員工時加 `UPDLOCK`，因為那樣兩邊都要等對方，會 deadlock。
+
+`usp_reschedule_booking` 改派治療師時也先鎖員工再讀離職日（50205），所以同時改派也不會漏擋。
 
 ## 操作紀錄（booking_log）
 

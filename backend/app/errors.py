@@ -10,10 +10,10 @@ from fastapi.responses import JSONResponse
 #   [42000] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]該時段與既有預約重疊 (50005) (SQLExecDirectW)
 _SQL_SERVER_ERROR = re.compile(r"\[SQL Server\](?P<message>.*?) \((?P<code>\d+)\)", re.S)
 
-# 操作者不存在或已離職（各 SP 的第一個檢查）
-FORBIDDEN_CODES = {50001, 50108, 50201, 50301, 50401, 50701, 50801, 50901}
-# 網址上的資源不存在（預約、客戶、購買紀錄）
-NOT_FOUND_CODES = {50101, 50206, 50302, 50607, 50703, 50802, 50903}
+# 操作者不存在或已離職（各 SP 的第一個檢查）；51001 另含「不是管理員」
+FORBIDDEN_CODES = {50001, 50108, 50201, 50301, 50401, 50701, 50801, 50901, 51001, 51101}
+# 網址上的資源不存在（預約、客戶、購買紀錄、員工）
+NOT_FOUND_CODES = {50101, 50206, 50302, 50607, 50703, 50802, 50903, 51112}
 
 
 class BusinessError(Exception):

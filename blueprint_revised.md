@@ -264,6 +264,7 @@ booking_log{
      2. `vw_employee_details`：員工列表（含 `username`、`email`），用於治療師下拉選單、日曆篩選、管理員後台；**不含 `password_hash`**
      3. `vw_therapy_list_details`：療程清單；買課時由後端篩 `retired_on IS NULL`
      4. `vw_clinic_details`：分院清單；客戶建檔時由後端篩 `closed_on IS NULL`
+     5. `vw_position_details`：職位清單；新增、修改員工時的職位下拉選單由後端篩 `position_id IN (1, 2)`（3 是客戶）✅ 已完成
    - 營收報表（`vw_revenue_detail`）✅ 已完成：
      - 目前的業績報表只有治療師抽成（`vw_employee_performance_detail`），另外補分院的銷售營收（實收）。
      - 「一筆金額異動一列」：購買時一筆正數（`purchased_at`、售價），退費時一筆負數（`refund_at`、售價全額），以 `UNION ALL` 組成。後端依期間、分院、療程或月份 `GROUP BY`。退費認列在退費當期，不回頭改已經結算的月份。
@@ -298,8 +299,10 @@ booking_log{
    1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`password_hash`、`position_id`、`clinic_id`，一次只回一列；bcrypt 比對在後端進行 ⬜ 待辦
       - 不以「開放讀取 `employee` + RLS」取代：登入時還不知道使用者是誰，RLS 沒有依據可以篩選；而且 `password_hash` 是欄位的問題，RLS 只能篩選資料列
    - 管理員後台：員工管理（只限 `position_id` = 1 的管理員操作）⬜ 待辦
-   1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼
-   2. usp_update_employee: 修改員工資料、轉調分院、登記離職日。轉調只影響之後新開的時段（已開的時段分院不變，見「分院歸屬」）
+   1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼（SP 只檢查是 bcrypt 格式）。檢查操作者是在職的管理員、`position_id` 只能是 1 / 2、email 必填並檢查格式、`username` 與 `email` 全系統不重複（各自在唯一索引上加範圍鎖，順序 username → email）、分院存在且未停業、到職日不早於出生日 ✅ 已完成（DB；後端 API 與前端待做）
+   2. usp_update_employee: 修改員工資料、轉調分院、登記離職日，整筆覆蓋（`@resigned_on` 傳 NULL = 撤銷離職）。轉調只影響之後新開的時段（已開的時段分院不變，見「分院歸屬」）✅ 已完成（DB；後端 API 與前端待做）
+      - 已登記離職的員工也可以改（修正或撤銷離職日）；分院停業只在轉院時檢查，留在原分院仍可修改、登記離職
+      - 離職日（含）之後還有 `booked` 的時段就擋下，要先改派或取消；查詢時以範圍鎖鎖住 `booking`，避免同時進來的預約讀到舊的離職日
       - 待決定：登記離職後，離職日當天（含）之後已開好的空時段要不要自動取消。目前不取消，只在預約時擋下（`usp_booking_client` 50110）
    3. usp_set_employee_password: 管理員重設密碼，或員工修改自己的密碼；同樣只傳入 hash
 ---
