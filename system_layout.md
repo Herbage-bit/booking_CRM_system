@@ -290,3 +290,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-07 | 新增 `usp_update_employee`（DB）：修改員工資料、轉調分院、登記離職日，整筆覆蓋，只限在職的管理員。已離職的員工也可以改；分院停業只在轉院時檢查；email 全系統不重複；離職日（含）之後還有已預約的時段就擋下，`booking` 加範圍鎖避免與 `usp_booking_client` 同時執行時漏擋。錯誤代碼 51101–51115；`errors.py` 補上 51101 為 403、51112 為 404。後端 API 與前端尚未接上 |
 | 2026-12-07 | `usp_reschedule_booking`：50204、50205 的治療師檢查移進 transaction，先 `UPDLOCK` 鎖新治療師（在鎖時段之前）再讀離職日與分院。修正與 `usp_update_employee` 同時執行時，已預約的時段可能被改派給剛登記離職的治療師（兩個連線實測：修正前改派成功，修正後拿到 50205）。鎖的順序規則加上 `employee` 排在最前面（`CLAUDE.md`、`schema.md`）。錯誤代碼意義不變 |
 | 2026-12-07 | 新增 `usp_set_employee_password`（DB）：管理員重設任何員工的密碼，或員工修改自己的；只傳入 bcrypt hash，SP 只檢查格式。員工改自己的密碼時，舊密碼由後端比對。錯誤代碼 51201–51203；`errors.py` 補上 51201 為 403、51203 為 404。後端 API 與前端尚未接上；seed 員工的佔位密碼之後以這支 SP 設定 |
+| 2026-12-07 | 新增 `usp_get_employee_login`（DB）：依 `username` 回傳在職員工的登入資料（含 `password_hash`），以結果集回傳 1 列或 0 列（後端用 `db.run` 讀）；帳號不存在、已離職都回 0 列、不丟錯誤，沒有錯誤代碼。bcrypt 比對、JWT 與登入頁尚未做 |

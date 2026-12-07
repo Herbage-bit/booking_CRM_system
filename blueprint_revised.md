@@ -296,7 +296,10 @@ booking_log{
       - 同一個 transaction 寫一筆 `booking_log`，沿用 `update`（狀態不變，`reason` = `寫治療紀錄`），不需新增 migration。log 只記誰在何時寫的，紀錄內容只存在 `booking`
       - 後端 `POST /bookings/{id}/therapy-record`；前端在預約詳情抽屜（完課的時段）顯示完整紀錄並補充
    - 登入
-   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`password_hash`、`position_id`、`clinic_id`，一次只回一列；bcrypt 比對在後端進行 ⬜ 待辦
+   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`employee_name`、`username`、`password_hash`、`position_id`、`clinic_id`（結果集，找到 1 列、找不到 0 列）；bcrypt 比對在後端進行 ✅ 已完成（DB；後端 API 與前端待做）
+      - 帳號不存在、已離職都回 0 列、不丟錯誤，對外一律「帳號或密碼錯誤」，避免試出哪些帳號存在；所以沒有錯誤代碼區段
+      - 在職與其他 SP 的操作者檢查相同：到離職日當天才不能登入；帳號先 `TRIM`，定序不分大小寫
+      - 後端：找不到帳號時也要用假 hash 跑一次 bcrypt（回應時間一致）；seed 的佔位 hash 不是 bcrypt 格式，`checkpw` 會丟 `ValueError`，要當成登入失敗
       - 不以「開放讀取 `employee` + RLS」取代：登入時還不知道使用者是誰，RLS 沒有依據可以篩選；而且 `password_hash` 是欄位的問題，RLS 只能篩選資料列
    - 管理員後台：員工管理（只限 `position_id` = 1 的管理員操作）⬜ 待辦
    1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼（SP 只檢查是 bcrypt 格式）。檢查操作者是在職的管理員、`position_id` 只能是 1 / 2、email 必填並檢查格式、`username` 與 `email` 全系統不重複（各自在唯一索引上加範圍鎖，順序 username → email）、分院存在且未停業、到職日不早於出生日 ✅ 已完成（DB；後端 API 與前端待做）

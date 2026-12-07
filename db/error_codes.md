@@ -24,6 +24,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 51101–51199 | `usp_update_employee` | 修改員工資料、轉調分院、登記離職（管理員） |
 | 51201–51299 | `usp_set_employee_password` | 設定員工密碼（管理員重設、本人修改） |
 
+`usp_get_employee_login` 不使用錯誤代碼：帳號不存在、已離職都回傳 0 列，對外一律「帳號或密碼錯誤」，避免試出哪些帳號存在。
+
 代碼一經使用就不要改變意義；檢查拿掉後，該代碼保留不再重複使用。
 
 ## `usp_create_booking`（500xx）
