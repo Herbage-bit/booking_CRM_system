@@ -54,6 +54,7 @@ erDiagram
         int clinic_id FK
         nvarchar username UK
         nvarchar password_hash "bcrypt"
+        nvarchar email UK "必填"
         nvarchar phone
         nvarchar sex "male / female / unknown"
         date birth_on
@@ -65,6 +66,7 @@ erDiagram
         nvarchar client_name
         int position_id FK
         nvarchar phone UK "NULL = 沒留電話"
+        nvarchar email UK "NULL = 沒留 email"
         nvarchar sex "male / female / unknown"
         date birth_on
         int clinic_visit FK "所屬分院，建檔後不可改"
@@ -169,6 +171,8 @@ stateDiagram-v2
   - 購買的分院就是客戶的分院，營收直接以 `client.clinic_visit` 歸屬，不需要在 `client_purchased` 另存分院。
   - 統計（例如續課率）以 client 為單位，同一個人在兩間分院會算成兩位客戶，各分院各自計算。
 - **客戶電話**：有填的電話在**同一分院內**不可重複；不同分院可以相同（同一個人各分院各一筆）。沒留電話存 NULL。由 filtered unique index `uq_client_phone_clinic_visit`（V011，取代 V008 的 `uq_client_phone`）保證；`usp_add_client`、`usp_update_client` 仍會先檢查，以回傳中文錯誤訊息。LINE 帳號也一樣是同分院內不可重複（`uq_client_line_id_clinic_visit`），同一個人在各分院的 client 可以綁同一個 LINE；綁定時以手機號碼或 `line_id` 找出這個人在各分院的資料（兩個索引都以 `phone` / `line_id` 為第一欄，查得到）。
+- **客戶 email**（V012）：選填，規則與電話相同：有填的在同一分院內不可重複，不同分院可以相同，沒留存 NULL。由 filtered unique index `uq_client_email_clinic_visit` 保證；`usp_add_client`、`usp_update_client` 先檢查格式與重複，以回傳中文錯誤訊息。不用一般的 UNIQUE constraint，因為 SQL Server 的 UNIQUE 把 NULL 視為相同的值，同一分院只能有一位客戶沒填 email。
+- **員工 email**（V012）：必填，全系統不可重複（`uq_employee_email`），之後可能用於登入。V012 之前的員工以 `employee<編號>@placeholder.invalid` 回填（`.invalid` 是保留網域，寄不出去），要由管理員改成真正的 email；目前沒有修改員工的 SP。
 - **退費**：`refund_at` 有值就視為已退費，不可再約課。退費後不能恢復。
 - **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次，所以不另開 log 表，操作者直接記在同一列：`purchased_operator`（必填）、`refund_operator`（與 `refund_at` 同時有值或同時為 NULL，`ck_client_purchased_refund_operator`）。記的是在系統上操作的員工（通常是櫃台），不是銷售人員，不用來算業績。V007 之前的紀錄以編號最小的管理員回填。
 - **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；離職日之前已開好的時段照常可以預約，離職日當天（含）之後的時段則不能預約（`usp_booking_client` 50110）。作為操作者時，到 `resigned_on` 當天才失去權限。三者刻意不同。
@@ -201,6 +205,7 @@ stateDiagram-v2
 |---|---|---|
 | `uq_client_line_id_clinic_visit` | `client(line_id, clinic_visit)` WHERE `line_id` NOT NULL | LINE 帳號在同分院內唯一（filtered unique index）；也用來以 `line_id` 找這個人在各分院的資料 |
 | `uq_client_phone_clinic_visit` | `client(phone, clinic_visit)` WHERE `phone` NOT NULL | 客戶電話在同分院內唯一（filtered unique index），也讓 SP 查電話時只鎖該號碼與分院 |
+| `uq_client_email_clinic_visit` | `client(email, clinic_visit)` WHERE `email` NOT NULL | 客戶 email 在同分院內唯一（filtered unique index，V012），也讓 SP 查 email 時只鎖該 email 與分院 |
 | `ix_employee_position_id` | `employee(position_id)` | FK |
 | `ix_employee_clinic_id` | `employee(clinic_id)` | FK |
 | `ix_client_position_id` | `client(position_id)` | FK |
@@ -238,12 +243,12 @@ stateDiagram-v2
 | `vw_booking_detail` | 預約明細，join 治療師、客戶、分院、療程；`clinic_id` / `clinic_name` 是時段所在的分院（`booking.clinic_id`），`client_clinic_*` 是客戶的分院；療程總價（`total_session_price`）與單堂價（`single_session_price`）只在這裡計算，其他 view 要用就建在它上面 | 已完成 |
 | `vw_employee_performance_detail` | 業績明細，一堂已完成（`completed`）的課一列。建在 `vw_booking_detail` 上，沿用其 `single_session_price`，只多算抽成金額（`single_session_price` × `commission_rate`）；部署時 `vw_booking_detail` 要先建。不在 view 裡彙總：後端以 `WHERE employee_id = ? AND started_at >= ? AND started_at < ?` 篩選後自行 `GROUP BY`；分院業績以 `clinic_id`（時段所在分院）篩選 | 已完成 |
 | `usp_change_status` | 取消、報到完課、爽約（cancel / complete / no_show）；取消也涵蓋撤掉空時段 | 已完成 |
-| `usp_add_client` | 新增客戶，`position_id` 固定為 3；檢查分院存在且未停業、電話不與同分院的客戶重複，`@client_id` 回傳新編號 | 已完成 |
+| `usp_add_client` | 新增客戶，`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複（email 選填，另檢查格式），`@client_id` 回傳新編號 | 已完成 |
 | `usp_purchase_course` | 購買療程，操作者記在 `purchased_operator`；檢查操作者在職、療程存在且未停售、客戶存在，`@purchased_id` 回傳新編號 | 已完成 |
 | `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約（鎖住購買紀錄後才檢查） | 已完成 |
-| `usp_update_client` | 修改客戶資料（姓名、電話、性別、生日、初診日），整筆覆蓋；不改 `position_id`、`line_id`、所屬分院（V011 拿掉 `@clinic_visit`）。檢查電話不與同分院的其他客戶重複 | 已完成 |
-| `vw_client_details` | 客戶列表與搜尋，一位客戶一列，含所屬分院名稱。不輸出 `line_id` 原始值，只輸出 `is_line_bound`（BIT，是否已綁定 LINE） | 已完成 |
-| `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |
+| `usp_update_client` | 修改客戶資料（姓名、電話、email、性別、生日、初診日），整筆覆蓋；不改 `position_id`、`line_id`、所屬分院（V011 拿掉 `@clinic_visit`）。檢查電話與 email 不與同分院的其他客戶重複（email 另檢查格式） | 已完成 |
+| `vw_client_details` | 客戶列表與搜尋，一位客戶一列，含所屬分院名稱與 `email`。不輸出 `line_id` 原始值，只輸出 `is_line_bound`（BIT，是否已綁定 LINE） | 已完成 |
+| `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`、`email`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |
 | `vw_therapy_list_details` | 療程清單，一個品項一列（含已停售）。買課時由後端篩 `retired_on IS NULL`；單堂價不在這裡算 | 已完成 |
 | `vw_clinic_details` | 分院清單，一家分院一列（含已停業）。客戶建檔時由後端篩 `closed_on IS NULL` | 已完成 |
 
@@ -279,3 +284,4 @@ stateDiagram-v2
 | V009 | `booking`、`booking_log` 新增 `clinic_id`（時段所在分院、快照），以治療師目前的分院回填，加上 FK 與索引；之後須重建五支寫入 booking 的 SP 與 `vw_booking_detail`、`vw_employee_performance_detail`、`vw_booking_log_detail` |
 | V010 | 客戶取消改為同一列回到 `pending`：移除 `booking.canceled_at`、`canceled_by` 與相關 constraint；改寫 `ck_booking_log_status_purchased`，允許客戶取消的 log 記被取消的購買紀錄；更新欄位註解。之後須重建 `usp_change_status`、`vw_booking_detail`、`vw_booking_log_detail` |
 | V011 | 客戶依分院隔離：`uq_client_phone` → `uq_client_phone_clinic_visit`、`uq_client_line_id` → `uq_client_line_id_clinic_visit`（同分院內不重複）；更新欄位註解。之後須重建 `usp_add_client`、`usp_update_client`、`usp_booking_client`、`usp_reschedule_booking` |
+| V012 | `employee`、`client` 新增 `email`：員工必填（既有員工以 `employee<編號>@placeholder.invalid` 回填後改為 NOT NULL）、全系統唯一（`uq_employee_email`）；客戶選填、同分院內唯一（filtered unique index `uq_client_email_clinic_visit`）。之後須重建 `vw_employee_details`、`vw_client_details`、`usp_add_client`、`usp_update_client` |

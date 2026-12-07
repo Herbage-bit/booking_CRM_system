@@ -12,6 +12,7 @@ SELECT
 	e.employee_id,
 	e.employee_name,
 	e.username,
+	e.email,
 	e.phone,
 	e.sex,
 	e.birth_on,

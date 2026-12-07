@@ -248,3 +248,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-04 | 新增 CI（GitHub Actions）：前端 build + oxlint；SQL Server 容器從空資料庫跑 migration、repeatable、seed，再重跑 repeatable 與這個 PR 的 migration 驗證可重複執行，最後跑 pytest。新增 `db/deploy.ps1`（本機與 CI 共用的部署腳本）；pytest 設 `REQUIRE_DB=1` 時連不上資料庫算失敗 |
 | 2026-12-04 | `backend/requirements.txt` 鎖定版本（直接與間接依賴共 30 個，與本機 venv 相同），避免套件出新版讓 CI 突然失敗 |
 | 2026-12-06 | 日曆時段框簡化：所有狀態同一種框（治療師色淡底 + 左邊色條），框裡顯示治療師，接著已預約顯示客戶姓名，完課顯示客戶姓名與「完課」，可預約、未到課只顯示狀態；已經結束或已完課的時段反灰；拿掉狀態圖例，療程改放滑鼠提示。前端「爽約」改稱「未到課」 |
+| 2026-12-06 | 員工、客戶新增 email（DB V012）：員工必填、全系統唯一，既有員工以 `employee<編號>@placeholder.invalid` 回填；客戶選填、同分院內唯一（filtered unique index）。`vw_employee_details`、`vw_client_details` 加上 email；`usp_add_client`（選填 `@email`）、`usp_update_client`（必傳 `@email`）檢查格式與同分院重複（50509–50510、50610–50611）；seed 補上 email。後端 API 與前端尚未使用，做客戶畫面時再接 |

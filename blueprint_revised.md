@@ -115,7 +115,7 @@ GitHub Actions 透過 OIDC 取得 AWS 短期憑證（不在 GitHub 存放 AWS �
 - 實作：`db/seed/seed_mock_data.sql`（重灌前先跑 `db/seed/reset_mock_data.sql`）✅ 已完成
   - 日期相對於執行當天：過去約 4 個月的購買與預約歷史，加上未來 3 週的預約與空時段。
   - 過去的資料直接 INSERT（SP 一律用現在時間，無法寫入過去的時段），`booking_log` 比照 SP 的寫法；今天之後的購課、開時段、約課、取消、改期都呼叫 SP。
-  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 31 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話）、退費 2 筆、爽約與取消（客戶取消、治療師取消）。
+  - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 31 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話、同 email；約 1/4 沒留 email）、退費 2 筆、爽約與取消（客戶取消、治療師取消）。
   - 員工的 `password_hash` 目前是佔位字串，無法登入；登入功能完成後以 `usp_set_employee_password` 寫入。
 
 3. DB table設計
@@ -158,6 +158,7 @@ employee{
     INT clinic_id "FK 待的分院"
     NVARCHAR(50) username "登入帳號"
     NVARCHAR(255) password_hash "bcrypt 雜湊後的密碼"
+    NVARCHAR(254) email "必填，全系統不可重複"
     NVARCHAR(20) phone
     NVARCHAR(10) sex "male / female / unknown"
     DATE birth_on "出生日"
@@ -172,6 +173,7 @@ client{
     INT position_id "FK 身份是客戶"
     NVARCHAR(50) line_id "未來會綁定line_id"
     NVARCHAR(20) phone "同一分院內不可重複，NULL = 沒留電話"
+    NVARCHAR(254) email "同一分院內不可重複，NULL = 沒留 email"
     NVARCHAR(10) sex "male / female / unknown"
     DATE birth_on "出生日"
     DATE first_visit_on "第一次治療日"
@@ -238,7 +240,7 @@ booking_log{
 - **時段不可重疊**：同一治療師的時段不可重疊（開設、修改時段時檢查）；同一客戶的預約也不可重疊，跨療程、跨治療師都算（約課、修改已預約時段時檢查）。已取消的時段不計。
 - **取消的時間限制**：時段開始後（含開始那一刻）不能取消，只能記完課或爽約；開始前不能記爽約；完課沒有時間限制。
 - **取消而不刪除，一個時段只有一列**：員工撤掉沒人預約的空時段，也是改成 `canceled`，不刪除資料。客戶取消時同一列回到 `pending`（清掉購買紀錄），不另開新列；被取消的是誰、何時、原因都記在 `booking_log`（客戶取消那筆 log 的 `purchased_id` 例外記被取消的購買紀錄）。`booking` 不存取消時間與取消者（V010 移除 `canceled_at`、`canceled_by`）；誰要取消看 log 的狀態變化（`→ pending` 客戶取消、`→ canceled` 員工取消），誰在系統上操作看 `booking_log.operator`（例如客戶打電話請櫃台取消：客戶取消、操作者是櫃台員工）。
-- **客戶依分院隔離**（V011）：客戶只能在所屬分院上課，各分院只看得到自己的客戶（管理員可看全部）。客戶要去別的分院，就在那間分院另建一筆 client，所以同一個人在不同分院會有多筆 client；電話、LINE 帳號改為同一分院內不可重複。所屬分院建檔後不能改；約課、改派已預約的時段都要符合客戶所屬分院（由 SP 檢查）。
+- **客戶依分院隔離**（V011）：客戶只能在所屬分院上課，各分院只看得到自己的客戶（管理員可看全部）。客戶要去別的分院，就在那間分院另建一筆 client，所以同一個人在不同分院會有多筆 client；電話、LINE 帳號改為同一分院內不可重複（V012 新增的客戶 email 也一樣）。所屬分院建檔後不能改；約課、改派已預約的時段都要符合客戶所屬分院（由 SP 檢查）。
 - **身份**：`position_id` 1 = 管理員、2 = 員工、3 = 客戶。客戶建檔時由 `usp_add_client` 固定寫入 3。
 - **離職**：已登記離職日（即使還沒到）的治療師不能再開新時段；離職日之前已開好的時段照常可約，離職日當天（含）之後的時段不能預約；員工作為操作者時，到離職日當天才失去權限。
 - **價格與抽成的歷史紀錄**：`therapy_list` 中已上架的品項**不直接修改價格或抽成**。需要調整時，將舊品項填入 `retired_on` 停售，再新增一筆新品項。舊的購買紀錄仍指向原品項，歷史業績不會被改價影響。
@@ -257,8 +259,8 @@ booking_log{
    - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
    - `vw_employee_performance_detail`：業績明細，「一堂已完成（completed）的課一列」，建在 `vw_booking_detail` 上（`WHERE status = completed`），單堂價直接沿用，只多算抽成金額（`single_session_price` × 抽成比例）。view 裡不彙總；後端以 `WHERE`（治療師、分院（時段所在分院 `clinic_id`）、`started_at` 區間，前含後不含）篩選後，再依需要的維度 `GROUP BY`（例如各療程堂數、各治療師抽成合計）✅ 已完成
    - 基本資料 view：base table 不開放讀取，下拉選單與列表一律讀 view（即使表格沒有敏感欄位也不直接授權）。欄位逐一列出、不用 `SELECT *`，table 新增欄位時再決定要不要公開 ✅ 已完成
-     1. `vw_client_details`：客戶列表與搜尋（姓名、電話），含所屬分院名稱。CRM 客戶頁由後端組 WHERE。不輸出 `line_id` 原始值（個資），只輸出 `is_line_bound`；推播與 LIFF 綁定需要時另外寫 SP 或 view 給後端
-     2. `vw_employee_details`：員工列表（含 `username`），用於治療師下拉選單、日曆篩選、管理員後台；**不含 `password_hash`**
+     1. `vw_client_details`：客戶列表與搜尋（姓名、電話），含所屬分院名稱與 email。CRM 客戶頁由後端組 WHERE。不輸出 `line_id` 原始值（個資），只輸出 `is_line_bound`；推播與 LIFF 綁定需要時另外寫 SP 或 view 給後端
+     2. `vw_employee_details`：員工列表（含 `username`、`email`），用於治療師下拉選單、日曆篩選、管理員後台；**不含 `password_hash`**
      3. `vw_therapy_list_details`：療程清單；買課時由後端篩 `retired_on IS NULL`
      4. `vw_clinic_details`：分院清單；客戶建檔時由後端篩 `closed_on IS NULL`
    - 營收報表（`vw_revenue_detail`）⬜ 待辦：
@@ -284,8 +286,8 @@ booking_log{
    2. usp_change_status: 完課/取消/爽約；取消也涵蓋撤掉沒人預約的空時段（原規劃的 usp_delete_booking 併入這裡）。客戶取消時，同一列改回 pending（清掉購買紀錄），時段重新開放（V010 起；之前是原列取消再新開一列）；員工取消則改為 canceled，不重新開放。時段開始後不能取消、開始前不能記爽約 ✅ 已完成
    - 衝突檢查直接寫在各 SP 內，不另做 helper（原規劃的 usp_check_booking_conflict 取消）
    - 客戶與購買
-   1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話不與同分院的客戶重複）✅ 已完成
-   2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`、所屬分院）；檢查電話不與同分院的其他客戶重複 ✅ 已完成
+   1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複，email 選填並檢查格式）✅ 已完成
+   2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`、所屬分院）；檢查電話與 email 不與同分院的其他客戶重複 ✅ 已完成
    3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
    4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約；已完成的課不擋）✅ 已完成
    - 治療紀錄

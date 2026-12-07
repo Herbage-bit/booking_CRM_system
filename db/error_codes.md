@@ -142,10 +142,12 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50506 | 分院不存在 | `@clinic_visit` 不存在 | transaction 前 |
 | 50507 | 分院已停業 | `@clinic_visit` 的 `closed_on` 不為 NULL | transaction 前 |
 | 50508 | 同分院已有其他客戶使用這個電話號碼 | 同一分院（`@clinic_visit`）已有客戶的 `phone` 等於 `@phone`；不同分院可以相同（V011） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone_clinic_visit` 只鎖該號碼） |
+| 50509 | email 格式不正確 | `@email` 有填，但不符合 `_%@_%._%` 或含空白（只擋明顯打錯的格式，V012） | transaction 前 |
+| 50510 | 同分院已有其他客戶使用這個 email | 同一分院已有客戶的 `email` 等於 `@email`；不同分院可以相同（V012） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_email_clinic_visit` 只鎖該 email） |
 
-檢查順序：50501 → 50502 → 50503 → 50504 → 50505 → 50506 → 50507 → 50508
+檢查順序：50501 → 50502 → 50503 → 50504 → 50505 → 50509 → 50506 → 50507 → 50508 → 50510
 
-`@client_name`、`@phone` 會先去掉前後空白，空字串存成 NULL；沒留電話（NULL）的客戶不檢查重複。電話在同一分院內要唯一，是因為客戶綁定 LINE 時以手機號碼找人；客戶資料依分院隔離，同一個人在別的分院另建一筆時電話相同，所以不同分院可以重複（V011）。資料庫另有 filtered unique index `uq_client_phone_clinic_visit`（V011，取代 V008 的 `uq_client_phone`）保底；SP 先檢查，是為了回傳 50508 / 50609 的中文訊息，而不是 2601。這個索引也讓 `HOLDLOCK` 只鎖住該號碼的範圍；沒有索引時會掃整張 `client`、鎖住每一列，不但擋住所有客戶的預約，兩個 `usp_update_client` 同時執行還會 deadlock。
+`@client_name`、`@phone`、`@email` 會先去掉前後空白，空字串存成 NULL；沒留電話或 email（NULL）的客戶不檢查重複。email 與電話的做法相同（V012）：filtered unique index `uq_client_email_clinic_visit` 保底，SP 先檢查以回傳 50510 / 50611。電話在同一分院內要唯一，是因為客戶綁定 LINE 時以手機號碼找人；客戶資料依分院隔離，同一個人在別的分院另建一筆時電話相同，所以不同分院可以重複（V011）。資料庫另有 filtered unique index `uq_client_phone_clinic_visit`（V011，取代 V008 的 `uq_client_phone`）保底；SP 先檢查，是為了回傳 50508 / 50609 的中文訊息，而不是 2601。這個索引也讓 `HOLDLOCK` 只鎖住該號碼的範圍；沒有索引時會掃整張 `client`、鎖住每一列，不但擋住所有客戶的預約，兩個 `usp_update_client` 同時執行還會 deadlock。
 
 50507 與 50003 相同：分院只要登記了停業日（即使還沒到），就不再接受新客戶建檔。
 
@@ -164,10 +166,12 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50607 | 客戶不存在 | `@client_id` 不存在 | transaction 內（鎖客戶：`UPDLOCK`） |
 | 50608 | 分院已停業 | **V011 起不再使用**（同上） | — |
 | 50609 | 同分院已有其他客戶使用這個電話號碼 | 同分院的其他客戶（排除自己）的 `phone` 等於 `@phone` | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone_clinic_visit` 只鎖該號碼與分院） |
+| 50610 | email 格式不正確 | 同 50509（V012） | transaction 前 |
+| 50611 | 同分院已有其他客戶使用這個 email | 同分院的其他客戶（排除自己）的 `email` 等於 `@email`（V012） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_email_clinic_visit` 只鎖該 email 與分院） |
 
-檢查順序：50601 → 50602 → 50603 → 50604 → 50605 → 50607 → 50609
+檢查順序：50601 → 50602 → 50603 → 50604 → 50605 → 50610 → 50607 → 50609 → 50611
 
-整筆覆蓋：每個欄位都要傳目前的值，NULL 不代表「不改」。`@phone` 傳 NULL 或空白就是清掉電話；`@first_visit_on` 與新增時不同，不會預設為今天，避免覆蓋掉原本的初診日。
+整筆覆蓋：每個欄位都要傳目前的值，NULL 不代表「不改」。`@phone`、`@email` 傳 NULL 或空白就是清掉電話、email（`@email` 沒有預設值，呼叫時一定要傳，避免忘了傳而清掉）；`@first_visit_on` 與新增時不同，不會預設為今天，避免覆蓋掉原本的初診日。
 
 不能修改所屬分院（V011）：客戶資料依分院隔離，要去別的分院就在那間分院以 `usp_add_client` 另建一筆。原分院停業後，仍可修改這位客戶的其他資料。
 
