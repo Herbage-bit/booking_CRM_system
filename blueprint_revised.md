@@ -116,7 +116,7 @@ GitHub Actions 透過 OIDC 取得 AWS 短期憑證（不在 GitHub 存放 AWS �
   - 日期相對於執行當天：過去約 4 個月的購買與預約歷史，加上未來 3 週的預約與空時段。
   - 過去的資料直接 INSERT（SP 一律用現在時間，無法寫入過去的時段），`booking_log` 比照 SP 的寫法；今天之後的購課、開時段、約課、取消、改期都呼叫 SP。
   - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 49 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話、同 email；約 1/4 沒留 email；32–49 只有過去約 5 個月的紀錄，讓每間分院的歷史資料都有上百筆）、退費 8 筆（每間分院至少 2 筆，都是一堂都還沒上過就全額退）、爽約與取消（客戶取消、治療師取消）。
-  - 員工的 `password_hash` 目前是佔位字串，無法登入；登入功能完成後以 `usp_set_employee_password` 寫入。
+  - 員工的 `password_hash` 是開發用密碼的 bcrypt hash（密碼寫在 seed 開頭），正式環境不可使用 seed。
 
 3. DB table設計
 ```mermaid
@@ -264,6 +264,7 @@ booking_log{
      2. `vw_employee_details`：員工列表（含 `username`、`email`），用於治療師下拉選單、日曆篩選、管理員後台；**不含 `password_hash`**
      3. `vw_therapy_list_details`：療程清單；買課時由後端篩 `retired_on IS NULL`
      4. `vw_clinic_details`：分院清單；客戶建檔時由後端篩 `closed_on IS NULL`
+     5. `vw_position_details`：職位清單；新增、修改員工時的職位下拉選單由後端篩 `position_id IN (1, 2)`（3 是客戶）✅ 已完成
    - 營收報表（`vw_revenue_detail`）✅ 已完成：
      - 目前的業績報表只有治療師抽成（`vw_employee_performance_detail`），另外補分院的銷售營收（實收）。
      - 「一筆金額異動一列」：購買時一筆正數（`purchased_at`、售價），退費時一筆負數（`refund_at`、售價全額），以 `UNION ALL` 組成。後端依期間、分院、療程或月份 `GROUP BY`。退費認列在退費當期，不回頭改已經結算的月份。
@@ -295,13 +296,19 @@ booking_log{
       - 同一個 transaction 寫一筆 `booking_log`，沿用 `update`（狀態不變，`reason` = `寫治療紀錄`），不需新增 migration。log 只記誰在何時寫的，紀錄內容只存在 `booking`
       - 後端 `POST /bookings/{id}/therapy-record`；前端在預約詳情抽屜（完課的時段）顯示完整紀錄並補充
    - 登入
-   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`password_hash`、`position_id`、`clinic_id`，一次只回一列；bcrypt 比對在後端進行 ⬜ 待辦
+   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`employee_name`、`username`、`password_hash`、`position_id`、`clinic_id`（結果集，找到 1 列、找不到 0 列）；bcrypt 比對在後端進行 ✅ 已完成（後端 `POST /auth/login` 發 JWT、前端登入頁）
+      - 帳號不存在、已離職都回 0 列、不丟錯誤，對外一律「帳號或密碼錯誤」，避免試出哪些帳號存在；所以沒有錯誤代碼區段
+      - 在職與其他 SP 的操作者檢查相同：到離職日當天才不能登入；帳號先 `TRIM`，定序不分大小寫
+      - 後端：找不到帳號時也要用假 hash 跑一次 bcrypt（回應時間一致）；seed 的佔位 hash 不是 bcrypt 格式，`checkpw` 會丟 `ValueError`，要當成登入失敗
       - 不以「開放讀取 `employee` + RLS」取代：登入時還不知道使用者是誰，RLS 沒有依據可以篩選；而且 `password_hash` 是欄位的問題，RLS 只能篩選資料列
    - 管理員後台：員工管理（只限 `position_id` = 1 的管理員操作）⬜ 待辦
-   1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼
-   2. usp_update_employee: 修改員工資料、轉調分院、登記離職日。轉調只影響之後新開的時段（已開的時段分院不變，見「分院歸屬」）
+   1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼（SP 只檢查是 bcrypt 格式）。檢查操作者是在職的管理員、`position_id` 只能是 1 / 2、email 必填並檢查格式、`username` 與 `email` 全系統不重複（各自在唯一索引上加範圍鎖，順序 username → email）、分院存在且未停業、到職日不早於出生日 ✅ 已完成（DB；後端 API 與前端待做）
+   2. usp_update_employee: 修改員工資料、轉調分院、登記離職日，整筆覆蓋（`@resigned_on` 傳 NULL = 撤銷離職）。轉調只影響之後新開的時段（已開的時段分院不變，見「分院歸屬」）✅ 已完成（DB；後端 API 與前端待做）
+      - 已登記離職的員工也可以改（修正或撤銷離職日）；分院停業只在轉院時檢查，留在原分院仍可修改、登記離職
+      - 離職日（含）之後還有 `booked` 的時段就擋下，要先改派或取消；查詢時以範圍鎖鎖住 `booking`，避免同時進來的預約讀到舊的離職日
       - 待決定：登記離職後，離職日當天（含）之後已開好的空時段要不要自動取消。目前不取消，只在預約時擋下（`usp_booking_client` 50110）
-   3. usp_set_employee_password: 管理員重設密碼，或員工修改自己的密碼；同樣只傳入 hash
+   3. usp_set_employee_password: 管理員重設密碼，或員工修改自己的密碼；同樣只傳入 hash（SP 只檢查 bcrypt 格式）。員工改自己的密碼時，舊密碼由後端以 bcrypt 比對後才呼叫 ✅ 已完成（DB；後端 API 與前端待做）
+      - 不做的話，管理員只能用高權限帳號直接 UPDATE `employee`：要另外算 bcrypt hash、繞過格式檢查、沒有紀錄，也違反「後端只讀 view、只呼叫 SP」的權限設計；員工也無法更換管理員設定的初始密碼
 ---
 ### 5. 專案架構圖
 #### 1. 不包含AWS

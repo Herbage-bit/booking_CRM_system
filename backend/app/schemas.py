@@ -100,3 +100,9 @@ class PurchaseCourse(BaseModel):
 
 class Refund(BaseModel):
     refund_reason: Annotated[str | None, Field(default=None, max_length=100)] = None
+
+
+class LoginRequest(BaseModel):
+    # 只限制長度上限，不檢查密碼強度（強度在設定密碼時檢查）；超過 bcrypt 72 bytes 的一律登入失敗
+    username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=200)

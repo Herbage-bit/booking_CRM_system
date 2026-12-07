@@ -7,7 +7,7 @@
 - 規劃、API 清單、畫面設計與改動紀錄：`system_layout.md`。改了前後端就更新它的第 6 節（步驟狀態）與第 8 節（改動紀錄）；API 有增減就更新 4-4。
 - `backend/`：FastAPI + pyodbc，不用 ORM。讀取只查 view / function，寫入只呼叫 SP（`app/db.py` 的 `run`、`call_procedure`），參數一律用 `?` 綁定。SP 的錯誤代碼對應 HTTP 狀態在 `app/errors.py`。
 - `frontend/`：React + Vite + TypeScript + Ant Design。API 呼叫集中在 `src/api/`；時間一律送本地時間、不帶時區（`src/lib/dayjs.ts` 的 `toApi`）。
-- 目前操作者：登入完成前，`AUTH_MODE=dev` 時從 header `X-Dev-Employee-Id` 讀（`app/deps.py`），正式環境不可設為 dev。
+- 目前操作者：從登入取得的 JWT（`Authorization: Bearer`）讀（`app/deps.py`）；除了 `/auth/login`、`/health`，所有 API（包括讀取）都要登入。`AUTH_MODE=dev` 時，沒帶 token 的請求另外接受 header `X-Dev-Employee-Id`（給 pytest 與 curl，前端不用），正式環境不可設為 dev。密碼只在後端以 bcrypt 處理（`app/auth.py`），資料庫只存 hash。seed 員工的開發用密碼寫在 `db/seed/seed_mock_data.sql` 開頭。
 - 改完要跑：`backend` 的 pytest、`frontend` 的 `npx tsc -b` 與 `npx oxlint`。
 
 ## 資料庫
@@ -50,5 +50,5 @@
 - 寫入 `booking` 只能透過 SP，且要在同一個 transaction 內寫一筆 `booking_log`。SP 參數要帶 `@operator`。
 - 開頭 `SET NOCOUNT ON; SET XACT_ABORT ON;`。不需查表或不需鎖的檢查放在 transaction 前；需要鎖的放在 `BEGIN TRY / BEGIN TRAN` 內，`CATCH` 裡先 `ROLLBACK` 再 `THROW`。
 - 錯誤用 `THROW <代碼>, N'<訊息>', 1`，每支 SP 從 `db/error_codes.md` 分配一個 100 碼的區段；代碼不可重複使用。
-- 同時鎖多張表時，順序一律 `booking` → `client_purchased` → `client`，避免 deadlock。
+- 同時鎖多張表時，順序一律 `employee` → `booking` → `client_purchased` → `client`，避免 deadlock。只讀、不加鎖提示的讀取（S 鎖，讀完就放）不算。
 - 不刪除 booking，一個時段只有一列：員工取消（包括撤掉沒人預約的空時段）改成 `canceled`；客戶取消把同一列改回 `pending`（清掉 `purchased_id`、`booked_at`），取消紀錄只在 `booking_log`（那筆 log 的 `purchased_id` 記被取消的購買紀錄）。

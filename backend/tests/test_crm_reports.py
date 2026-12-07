@@ -49,8 +49,8 @@ def test_client_search_long_number_is_phone_not_id(client):
     assert target["client_id"] in {c["client_id"] for c in r.json()}
 
 
-def test_create_client_requires_operator(client):
-    assert client.post("/api/clients", json=NEW_CLIENT).status_code == 401
+def test_create_client_requires_operator(anon_client):
+    assert anon_client.post("/api/clients", json=NEW_CLIENT).status_code == 401
 
 
 def test_create_client_rejects_bad_email(client):

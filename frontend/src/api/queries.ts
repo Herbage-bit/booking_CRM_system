@@ -24,6 +24,7 @@ import type {
   Therapy,
 } from './types'
 
+export const POSITION_ADMIN = 1
 export const POSITION_THERAPIST = 2
 
 export function useClinics() {

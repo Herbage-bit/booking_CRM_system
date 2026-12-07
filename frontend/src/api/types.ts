@@ -20,6 +20,23 @@ export interface Employee {
   resigned_on: string | null
 }
 
+/** 目前登入的員工（GET /auth/me、POST /auth/login 的 employee） */
+export interface CurrentUser {
+  employee_id: number
+  employee_name: string
+  username: string
+  position_id: number
+  position_name: string
+  clinic_id: number
+  clinic_name: string
+}
+
+export interface LoginResponse {
+  access_token: string
+  token_type: 'bearer'
+  employee: CurrentUser
+}
+
 export interface Booking {
   booking_id: number
   status: BookingStatus
