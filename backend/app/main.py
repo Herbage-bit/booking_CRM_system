@@ -8,7 +8,7 @@ from starlette.exceptions import HTTPException  # 也涵蓋路由不存在的 40
 
 from . import auth, db
 from .config import settings
-from .deps import get_current_employee
+from .deps import get_operator
 from .errors import BusinessError, business_error_handler
 from .routers import auth as auth_router
 from .routers import bookings, clients, masters, purchases, reports
@@ -60,9 +60,10 @@ def health():
     return {"status": "ok", "auth_mode": settings.auth_mode}
 
 
-# /auth/login 與 /health 不需要登入；其他 API（包括讀取）一律要登入，沒有 token 回 401。
-# 寫入的 API 另外以 CurrentEmployee 取得操作者傳給 SP（同一個 request 內只解析一次 token）
+# /auth/login 與 /health 不需要登入；其他 API（包括讀取）一律要登入，沒有 token 或已離職回 401。
+# 各 API 另外以 CurrentOperator 取得操作者（分院隔離、傳給 SP 的 @operator）；
+# FastAPI 在同一個 request 內只執行一次同一個 dependency，所以只查一次員工資料
 app.include_router(auth_router.router, prefix="/api")
-_login_required = [Depends(get_current_employee)]
+_login_required = [Depends(get_operator)]
 for _router in (masters.router, bookings.router, clients.router, purchases.router, reports.router):
     app.include_router(_router, prefix="/api", dependencies=_login_required)

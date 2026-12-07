@@ -1,6 +1,7 @@
 """報表：治療師業績、分院營收、續課率。
 
 業績查 vw_employee_performance_detail、營收查 vw_revenue_detail，都在這裡 GROUP BY；續課率呼叫 fn_rebuy_rate。
+非管理員的 clinic_id 一律是自己的分院（傳別的分院回 403），只看得到自己分院的數字。
 """
 
 from datetime import datetime, timedelta
@@ -9,6 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query
 
 from .. import db
+from ..deps import CurrentOperator
 
 router = APIRouter(prefix="/reports", tags=["報表"])
 
@@ -25,6 +27,7 @@ GROUPS: dict[str, tuple[str, str, str]] = {
 
 @router.get("/performance")
 def performance(
+    operator: CurrentOperator,
     from_: Annotated[datetime, Query(alias="from")],
     to: datetime,
     group_by: Literal["employee", "clinic", "therapy", "day"] = "employee",
@@ -41,6 +44,7 @@ def performance(
     if to - from_ > MAX_RANGE:
         raise HTTPException(status_code=422, detail="查詢區間最多 366 天")
 
+    clinic_id = operator.clinic_filter(clinic_id)
     where, params = ["started_at >= ?", "started_at < ?"], [from_, to]
     for column, value in (("clinic_id", clinic_id), ("employee_id", employee_id)):
         if value is not None:
@@ -78,6 +82,7 @@ REVENUE_TOTALS = ("sales", "refunds", "net", "purchase_count", "refund_count")
 
 @router.get("/revenue")
 def revenue(
+    operator: CurrentOperator,
     from_: Annotated[datetime, Query(alias="from")],
     to: datetime,
     group_by: Literal["clinic", "therapy", "month"] = "clinic",
@@ -93,6 +98,7 @@ def revenue(
     if to - from_ > MAX_RANGE:
         raise HTTPException(status_code=422, detail="查詢區間最多 366 天")
 
+    clinic_id = operator.clinic_filter(clinic_id)
     where, params = ["occurred_at >= ?", "occurred_at < ?"], [from_, to]
     if clinic_id is not None:
         where.append("clinic_id = ?")
@@ -118,6 +124,7 @@ def revenue(
 
 @router.get("/rebuy-rate")
 def rebuy_rate(
+    operator: CurrentOperator,
     before: datetime,
     employee_id: int | None = None,
     therapy_list_id: int | None = None,
@@ -125,12 +132,14 @@ def rebuy_rate(
 ):
     """續課率（定義見 fn_rebuy_rate）：before 之前（不含），有 2 筆以上有效購買的客戶 ÷ 有 1 筆以上的客戶。
 
+    clinic_id：只算這間分院的客戶（客戶的所屬分院），overall 與 by_employee 都套用。
     overall：整體，或帶 employee_id 時只算這位治療師。
-    by_employee：不帶 employee_id 時，另外回傳每位治療師（clinic_id 篩治療師目前所屬的分院）。
+    by_employee：不帶 employee_id 時，另外回傳每位治療師（clinic_id 另外篩治療師目前所屬的分院）。
     """
+    clinic_id = operator.clinic_filter(clinic_id)
     overall = db.run(
-        "SELECT client_count, client_rebuy_count, rebuy_rate FROM dbo.fn_rebuy_rate(?, ?, ?)",
-        [before, employee_id, therapy_list_id],
+        "SELECT client_count, client_rebuy_count, rebuy_rate FROM dbo.fn_rebuy_rate(?, ?, ?, ?)",
+        [before, employee_id, therapy_list_id, clinic_id],
     )[0]
     result = {"overall": overall}
     if employee_id is None:
@@ -138,10 +147,10 @@ def rebuy_rate(
             "SELECT e.employee_id, e.employee_name, e.clinic_id, e.clinic_name, e.resigned_on,"
             " r.client_count, r.client_rebuy_count, r.rebuy_rate"
             " FROM dbo.vw_employee_details AS e"
-            " CROSS APPLY dbo.fn_rebuy_rate(?, e.employee_id, ?) AS r"
+            " CROSS APPLY dbo.fn_rebuy_rate(?, e.employee_id, ?, ?) AS r"
             " WHERE e.position_id = 2"
         )
-        params: list = [before, therapy_list_id]
+        params: list = [before, therapy_list_id, clinic_id]
         if clinic_id is not None:
             sql += " AND e.clinic_id = ?"
             params.append(clinic_id)

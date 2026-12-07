@@ -1,8 +1,13 @@
-"""基本資料：分院、員工、療程。下拉選單與日曆欄位用。"""
+"""基本資料：分院、員工、療程。下拉選單與日曆欄位用。
+
+分院與療程是全公司共用的清單，不分院隔離；員工清單非管理員只列自己分院的人
+（開時段、改派只能給自己分院的治療師，見 bookings router）。
+"""
 
 from fastapi import APIRouter
 
 from .. import db
+from ..deps import CurrentOperator
 
 router = APIRouter(tags=["基本資料"])
 
@@ -17,9 +22,12 @@ def list_clinics(active: bool = False):
 
 
 @router.get("/employees")
-def list_employees(clinic_id: int | None = None, position_id: int | None = None, active: bool = False):
-    """active=true：只列沒有登記離職日的員工（可以開新時段的人）。"""
+def list_employees(
+    operator: CurrentOperator, clinic_id: int | None = None, position_id: int | None = None, active: bool = False
+):
+    """active=true：只列沒有登記離職日的員工（可以開新時段的人）。非管理員的 clinic_id 一律是自己的分院。"""
     where, params = [], []
+    clinic_id = operator.clinic_filter(clinic_id)
     if clinic_id is not None:
         where.append("clinic_id = ?")
         params.append(clinic_id)

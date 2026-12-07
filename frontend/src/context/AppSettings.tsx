@@ -1,6 +1,6 @@
 /** 全站共用的選擇：目前分院。存在 localStorage，重新整理後保留。
  *  管理員可以切換分院；其他員工固定是自己的分院。登入時（AuthProvider）會清掉，回到登入者自己的分院。
- *  只是畫面上的篩選：後端還沒依操作者的分院擋資料（見 system_layout.md 第 7 節）。 */
+ *  後端也依操作者的分院隔離資料（app/deps.py 的 Operator），非管理員傳別的分院會被擋（403）。 */
 
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { POSITION_ADMIN } from '../api/queries'
