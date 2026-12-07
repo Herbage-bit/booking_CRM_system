@@ -1,6 +1,7 @@
 import {
   BarChartOutlined,
   CalendarOutlined,
+  IdcardOutlined,
   LogoutOutlined,
   MedicineBoxOutlined,
   MenuFoldOutlined,
@@ -11,7 +12,7 @@ import {
 import { Button, Layout, Menu, Select, Space, Spin, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { useClinics } from './api/queries'
+import { POSITION_ADMIN, useClinics } from './api/queries'
 import LargeUI from './components/LargeUI'
 import { useAuth, useCurrentUser } from './context/Auth'
 import { AppSettingsProvider, useAppSettings } from './context/AppSettings'
@@ -19,6 +20,7 @@ import CalendarPage from './pages/CalendarPage'
 import ClientDetailPage from './pages/ClientDetailPage'
 import ClientsPage from './pages/ClientsPage'
 import ClientTherapyRecordsPage from './pages/ClientTherapyRecordsPage'
+import EmployeesPage from './pages/EmployeesPage'
 import LoginPage from './pages/LoginPage'
 import PurchasesPage from './pages/PurchasesPage'
 import ReportsPage from './pages/ReportsPage'
@@ -88,6 +90,10 @@ function AppShell() {
               ],
             },
             { key: '/reports', icon: <BarChartOutlined />, label: '報表' },
+            // 員工管理只有管理員看得到（後端也只允許管理員）
+            ...(user.position_id === POSITION_ADMIN
+              ? [{ key: '/employees', icon: <IdcardOutlined />, label: '員工管理' }]
+              : []),
           ]}
         />
       </Sider>
@@ -141,6 +147,7 @@ function AppShell() {
             <Route path="/therapy-records" element={<LargeUI><TherapyRecordsPage /></LargeUI>} />
             <Route path="/therapy-records/:clientId" element={<LargeUI><ClientTherapyRecordsPage /></LargeUI>} />
             <Route path="/reports" element={<LargeUI><ReportsPage /></LargeUI>} />
+            <Route path="/employees" element={<LargeUI><EmployeesPage /></LargeUI>} />
             <Route path="*" element={<Navigate to="/calendar" replace />} />
           </Routes>
         </Content>

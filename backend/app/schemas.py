@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
+from .auth import MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH
+
 
 def _local_minute(value: datetime) -> datetime:
     # DB 存的是本地時間（SYSDATETIME），不接受帶時區的時間，避免前端送 UTC 造成 8 小時誤差
@@ -106,3 +108,46 @@ class LoginRequest(BaseModel):
     # 只限制長度上限，不檢查密碼強度（強度在設定密碼時檢查）；超過 bcrypt 72 bytes 的一律登入失敗
     username: str = Field(min_length=1, max_length=50)
     password: str = Field(min_length=1, max_length=200)
+
+
+# ---------- 員工 ----------
+# 長度對應 employee 表的欄位；格式、重複、職位與分院由 SP 檢查（510xx、511xx）
+
+
+def _new_password(value: str) -> str:
+    if len(value) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"密碼至少 {MIN_PASSWORD_LENGTH} 個字元")
+    # bcrypt 只看前 72 bytes（bcrypt 5 超過會丟錯）；中文字一個 3 bytes
+    if len(value.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValueError("密碼太長（最多 72 個英數字，中文字一個算 3 個）")
+    return value
+
+
+NewPassword = Annotated[str, AfterValidator(_new_password)]
+
+
+class EmployeeBase(BaseModel):
+    employee_name: str = Field(max_length=20)
+    position_id: int  # 1 管理員、2 員工（SP 51005 / 51103）
+    clinic_id: int
+    email: str = Field(max_length=254)
+    phone: Phone = None
+    sex: Sex
+    birth_on: date
+    on_board_date: date
+
+
+class EmployeeCreate(EmployeeBase):
+    username: str = Field(max_length=50)
+    password: NewPassword  # 後端以 bcrypt 雜湊後才傳給 SP
+
+
+class EmployeeUpdate(EmployeeBase):
+    """整筆覆蓋（usp_update_employee）。帳號與密碼不在這裡改。
+    resigned_on 一定要帶（沒有預設值）：null 代表在職，也就是撤銷離職，避免漏傳時誤撤銷"""
+
+    resigned_on: date | None
+
+
+class PasswordReset(BaseModel):
+    password: NewPassword

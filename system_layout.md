@@ -14,7 +14,7 @@
 |---|---|---|
 | 看預約、開時段（含批次）、約課、改期、換療程、完課、爽約、取消、操作歷程 | 客戶 CRM：列表搜尋、建檔、修改、購課、退費、預約紀錄 | 登入、JWT、RLS（階段 3；`usp_get_employee_login` 也還沒寫） |
 | 約課需要的查詢：搜尋客戶、客戶可用的購買紀錄（唯讀） | 報表：治療師抽成業績、續課率 | ~~治療紀錄~~（已完成，見第 8 節 2026-12-07） |
-| 開發用的「操作者」切換（取代登入，見 4-3） | | ~~營收報表~~（已完成）、員工管理後台、Docker、AWS、Line、AI agent |
+| 開發用的「操作者」切換（取代登入，見 4-3） | | ~~營收報表~~（已完成）、~~員工管理後台~~（已完成）、Docker、AWS、Line、AI agent |
 
 ---
 
@@ -30,7 +30,7 @@ tibame_finalProject/
 │  │  ├─ errors.py           SP 錯誤代碼 → HTTP 回應
 │  │  ├─ deps.py             目前操作者（開發模式讀 header；之後換 JWT）
 │  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
-│  │  └─ routers/            masters、bookings、clients、purchases（退費）、reports
+│  │  └─ routers/            auth、masters、employees（員工管理）、bookings、clients、purchases（退費）、reports
 │  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
 │  ├─ requirements.txt       全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
 │  └─ .env.example           範本；.env 不進 git
@@ -40,11 +40,13 @@ tibame_finalProject/
 │  │  ├─ context/            AppSettings：目前分院、目前操作者（存 localStorage）
 │  │  ├─ lib/                dayjs 設定（週一開始、API 時間格式）、bookingRules（按鈕何時可按）、labels（性別、金額格式）
 │  │  ├─ pages/              CalendarPage、ClientsPage、ClientDetailPage、PurchasesPage（療程管理）、
-│  │  │                      TherapyRecordsPage、ClientTherapyRecordsPage（治療紀錄）、ReportsPage（圖表用 Recharts）
+│  │  │                      TherapyRecordsPage、ClientTherapyRecordsPage（治療紀錄）、ReportsPage（圖表用 Recharts）、
+│  │  │                      EmployeesPage（員工管理）、LoginPage
 │  │  ├─ components/         BookingDrawer、CreateSlotModal、BookModal、RescheduleModal、
 │  │  │                      ChangePurchaseModal、ReasonModal、BookingHistory、ClientSelect、PurchasePicker、
 │  │  │                      ClientFormModal（新增 / 編輯客戶）、PurchaseModal（購課）、RefundModal、RefundButton、
-│  │  │                      PurchaseStatusTag、LargeUI（放大版面）、TherapyRecord（治療紀錄）
+│  │  │                      PurchaseStatusTag、LargeUI（放大版面）、TherapyRecord（治療紀錄）、
+│  │  │                      EmployeeFormModal（新增 / 編輯員工）、ResetPasswordModal
 │  │  ├─ App.tsx             版面（選單、分院切換、操作者切換）與路由
 │  │  └─ main.tsx
 │  └─ vite.config.ts         開發時 /api 代理到後端 :8000
@@ -121,7 +123,12 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | POST | `/auth/login` | `usp_get_employee_login` | 帳號密碼登入，回傳 `access_token` 與員工資料；失敗一律 401「帳號或密碼錯誤」 | ✅
 | GET | `/auth/me` | `vw_employee_details` | 目前登入的員工（含職位、分院名稱）；已離職回 401 | ✅
 | GET | `/clinics` | `vw_clinic_details` | `?active=true` 只列營業中 | ✅
-| GET | `/employees` | `vw_employee_details` | `?clinic_id`、`?active=true`；非管理員只列自己分院 | ✅
+| GET | `/positions` | `vw_position_details` | 員工的職位（1 管理員、2 員工；不列 3 客戶），新增 / 修改員工的下拉選單 | ✅
+| GET | `/employees` | `vw_employee_details` | `?clinic_id`、`?active=true`；非管理員只列自己分院。`?detail=true` 多回傳 `username`、`email`、`phone`、`sex`、`birth_on`（員工管理頁用，只限管理員，否則 403） | ✅
+| GET | `/employees/{id}` | `vw_employee_details` | 單一員工（含聯絡資料）；只限管理員 | ✅
+| POST | `/employees` | `usp_add_employee` | 新增員工（含 `username`、初始 `password`）；密碼由後端 bcrypt 雜湊後傳 `@password_hash`；只限管理員；回傳新員工 | ✅
+| PUT | `/employees/{id}` | `usp_update_employee` | 整筆覆蓋：資料、職位、轉調分院、`resigned_on`（必帶，null = 在職 / 撤銷離職）；帳號、密碼不在這裡改；只限管理員 | ✅
+| POST | `/employees/{id}/password` | `usp_set_employee_password` | 管理員重設員工密碼（不需舊密碼），回 204；已發出的 token 到期前仍有效 | ✅
 | GET | `/therapies` | `vw_therapy_list_details` | `?active=true` 只列販售中 | ✅
 | GET | `/bookings` | `vw_booking_detail` | `?from&to`（必填，前含後不含）、`clinic_id`、`employee_id`、`status`、`client_id` | ✅
 | POST | `/bookings` | `usp_create_booking` | 開設時段 | ✅
@@ -199,7 +206,15 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
   - 下方每一堂完課一張卡片（新到舊）：時間、治療師、療程（在別的分院上的課另外標分院）、已填寫 / 未填寫標籤，以及完整紀錄。可切換「全部」「未填寫」，標題列顯示共幾堂、幾堂未填寫。
   - 寫法同詳情抽屜（共用 `TherapyRecord`），差別是輸入框先收起來，按「寫紀錄」或「補充紀錄」才打開、可取消，避免一頁很多個輸入框。
 
-### 5-4. 報表
+### 5-4. 員工管理
+
+- 側邊欄「員工管理」（`/employees`）只有管理員看得到；非管理員直接開網址顯示 403 畫面。後端的員工詳細資料與寫入也只限管理員（4-4）。
+- 列表：所有分院的員工（一次讀完，篩選在前端做）。篩選分院（預設頂端列目前的分院，可選全部分院）、狀態（在職 / 已離職 / 全部；離職日當天起算已離職，與登入規則相同），搜尋姓名、帳號、email、電話。顯示編號、姓名、帳號、職位（管理員藍色標籤）、分院、email、電話、性別、到職日、狀態（在職、預定某日離職、已離職（日期））。
+- 新增：姓名、性別、職位、所屬分院（營業中的分院，預設篩選中的分院）、登入帳號、初始密碼與確認、email（必填）、電話（選填）、生日、到職日（可以是未來）。密碼至少 8 個字元、最多 72 bytes（bcrypt 的上限，中文字一個 3 bytes），前後端同樣檢查。
+- 編輯：同新增，但帳號不能改、沒有密碼欄，多一個離職日（清空 = 在職 / 撤銷離職）。轉調分院只影響之後新開的時段；員工目前的分院已停業時仍列在選單上（標「已停業」）。離職日之後還有已預約的時段由 SP 擋下（51115）並顯示訊息。編輯自己時提醒改成員工職位就不能再管理員工、登記今天離職會立刻登出，儲存後重新讀取登入者資料（`/auth/me`）。
+- 重設密碼：新密碼與確認；已離職的員工停用。提醒已登入的裝置在登入到期前仍可使用。
+
+### 5-5. 報表
 
 - 業績：期間（預設本月，快速選本月 / 上月 / 近 30 天 / 今年，最多 366 天）、分院、治療師（含已離職）篩選；依治療師 / 分院 / 療程 / 日期分組。上方三個數字是合計（抽成、營收、堂數）；長條圖一次只畫一個指標（可切換，單一 y 軸），依日期分組時補上沒有完課的日子；下方表格列出每組數字與抽成占比。
 - 分院營收：期間（預設本月，快速選本月 / 上月 / 近 3 個月 / 今年，最多 366 天）、分院篩選；依分院 / 療程 / 月份分組。上方三個數字是淨營收、銷售額（筆數）、退費（筆數）；長條圖一次只畫一個指標（淨營收、銷售額、退費，退費畫成正的金額），依月份分組時補上沒有異動的月份；下方表格列出每組購買筆數、銷售額、退費筆數、退費、淨營收。
@@ -224,6 +239,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | 8 | CI：GitHub Actions 在 PR 與 main 上跑前端檢查、從空資料庫建 schema + seed + pytest | ✅ |
 | 9 | 登入：`POST /auth/login`、`GET /auth/me`、JWT、所有 API 要登入、登入頁、登出；取代開發模式的操作者切換 | ✅ |
 | 10 | 分院資料隔離：後端依登入者的分院篩選與擋寫入，不相信前端傳的 `clinic_id`；管理員看全部分院 | ✅ |
+| 11 | 員工管理（只限管理員）：員工列表、新增（設定初始密碼）、編輯（轉調分院、登記離職）、重設密碼 | ✅ |
 
 ### 本機啟動
 
@@ -266,7 +282,7 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 - **前端打包大小**：`vite build` 會警告主程式超過 500 kB（主要是 Ant Design）。之後頁面變多時，用 `React.lazy` 依路由拆分。
 - **測試套件警告**：Starlette 提示 TestClient 之後要改用 `httpx2`，目前不影響測試結果。
 - **分院資料隔離**：已處理（4-3）。後端依操作者的分院（每次查 DB，不用 token 裡的值）篩選列表與報表、擋其他分院的單筆讀取（404）與寫入（403 / 404），管理員看全部分院。仍要注意：(1) SP 本身不檢查操作者的分院，之後新增的 API 都要用 `CurrentOperator` 自己擋；(2) 預約的操作歷程依時段**目前**的分院判斷，管理員把空時段改派到別的分院後，新分院看得到這個時段之前的歷程（可能有原分院客戶取消的紀錄）；(3) 檢查與 SP 不在同一個 transaction，但客戶的分院不能改、時段只有改期會換分院（也會檢查），所以不會被繞過。
-- **登入**：已完成（4-3）。還沒做：登入失敗次數限制（防暴力猜密碼，可在後端或 AWS WAF 做）、修改密碼的 API 與畫面（`usp_set_employee_password` 已有）。token 存 `localStorage`，若頁面有 XSS 會被讀走；React 預設會跳脫輸出，不要使用 `dangerouslySetInnerHTML`。
+- **登入**：已完成（4-3）。還沒做：登入失敗次數限制（防暴力猜密碼，可在後端或 AWS WAF 做）、員工自己修改密碼的 API 與畫面（要比對舊密碼；管理員重設密碼已完成）。重設密碼或登記離職不會讓已發出的 token 失效：離職由 `get_operator` 每次查 DB 擋下，重設密碼前已登入的裝置則到期（最多 8 小時）前仍可使用。token 存 `localStorage`，若頁面有 XSS 會被讀走；React 預設會跳脫輸出，不要使用 `dangerouslySetInnerHTML`。
 
 ---
 
@@ -305,3 +321,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-07 | 新增 `usp_get_employee_login`（DB）：依 `username` 回傳在職員工的登入資料（含 `password_hash`），以結果集回傳 1 列或 0 列（後端用 `db.run` 讀）；帳號不存在、已離職都回 0 列、不丟錯誤，沒有錯誤代碼。bcrypt 比對、JWT 與登入頁尚未做 |
 | 2026-12-07 | 登入（取代開發模式的操作者切換）。後端：`POST /auth/login`（`usp_get_employee_login` + bcrypt 比對，失敗一律 401「帳號或密碼錯誤」，帳號不存在也跑一次假 bcrypt）、`GET /auth/me`；JWT（HS256，`JWT_SECRET`、`JWT_EXPIRE_HOURS`，新增套件 `bcrypt`、`PyJWT`）；`deps.py` 改讀 `Authorization: Bearer`，dev header 只在沒帶 token 時才接受；**資料類 API 全部要登入**（原本讀取不需要操作者，沒登入也讀得到）。seed 員工改用開發用密碼的 bcrypt hash（密碼寫在 seed 開頭），本機以 `usp_set_employee_password` 套用。前端：登入頁、`AuthProvider`（token 存 localStorage，任何 401 回登入頁並顯示原因）、右上角改成登入者與登出，非管理員的分院固定。pytest 新增 17 個（共 78 個；改 3 個 401 測試用 `anon_client`）。瀏覽器實測密碼錯誤、治療師與管理員登入、token 失效回登入頁、重新整理保持登入、登出 |
 | 2026-12-07 | 分院資料隔離（步驟 10）。後端：`deps.get_operator` / `CurrentOperator`（每個 request 查 `vw_employee_details` 取得職位與分院，不用 token 裡可能過時的值；不存在或已離職回 401），`main.py` 的登入檢查改用它；`_employee_profile` 移到 `deps.employee_profile` 與 `/auth/me` 共用。各 router：列表與報表非管理員一律用自己的分院、帶別的分院 403；單筆讀取其他分院回 404（與不存在相同）；寫入前擋其他分院的客戶、時段、購買紀錄（404）與其他分院的治療師、新客戶分院（403），管理員維持原本的 SP 錯誤代碼。`GET /clients/{id}/purchases` 客戶不存在時改回 404（原本回空陣列）。DB：`fn_rebuy_rate` 新增第 4 個參數 `@clinic_id`（客戶的所屬分院），續課率的 `clinic_id` 也套用到 `overall`。前端：報表頁的分院篩選非管理員固定為自己的分院（停用）。pytest 新增 `test_clinic_isolation.py` 31 個（共 109 個）：以 Amy（台中）登入讀寫台北的資料被擋或被過濾、token 的分院過時仍以 DB 為準、管理員不受影響 |
+| 2026-12-07 | 員工管理（步驟 11）。後端：新增 `employees` router（`GET /employees` 從 masters 移過來），`?detail=true` 回傳聯絡資料（只限管理員）、`GET /employees/{id}`、`POST /employees`（後端 bcrypt 雜湊初始密碼，呼叫 `usp_add_employee`）、`PUT /employees/{id}`（`usp_update_employee`，`resigned_on` 必帶，避免漏傳變成撤銷離職）、`POST /employees/{id}/password`（`usp_set_employee_password`，回 204）；`masters` 新增 `GET /positions`。詳細資料與寫入在呼叫 SP 前先擋非管理員（403），密碼至少 8 個字元、最多 72 bytes。pytest 新增 `test_employees.py` 15 個（共 124 個）。前端：員工管理頁（`/employees`，選單只有管理員看得到）、`EmployeeFormModal`、`ResetPasswordModal`；`api()` 處理 204；`AuthProvider` 新增 `refreshUser`（改了自己的資料後重新讀取）；email 格式與空白轉 null 移到 `lib/form.ts` 與客戶表單共用；`Employee` 型別拿掉列表沒有回傳的 `email`。瀏覽器實測新增（含表單檢查）、重設密碼（舊密碼 401、新密碼可登入）、轉調分院與預定離職、離職日之後有已預約時段被擋（51115）、治療師看不到選單且直接開網址顯示 403、日曆的治療師標籤照常 |

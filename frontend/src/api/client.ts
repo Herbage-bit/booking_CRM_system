@@ -88,6 +88,8 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     }
     throw new ApiError(response.status, code, message)
   }
+  // 204（例如重設密碼）沒有內容
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 

@@ -18,6 +18,8 @@ interface AuthState {
   notice: string | null
   login: (username: string, password: string) => Promise<void>
   logout: () => void
+  /** 重新讀取目前登入的員工（改了自己的資料之後） */
+  refreshUser: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -79,7 +81,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => signOut(null), [signOut])
 
-  return <AuthContext.Provider value={{ status, user, notice, login, logout }}>{children}</AuthContext.Provider>
+  // 管理員改了自己的資料（姓名、分院、職位）後重新讀取，頂端列與權限才會跟著變；
+  // 401（例如登記自己今天離職）已由 onUnauthorized 處理
+  const refreshUser = useCallback(async () => {
+    try {
+      setUser(await api<CurrentUser>('/auth/me'))
+    } catch {
+      // 其他錯誤：保留原本的資料，下次重新整理時再確認
+    }
+  }, [])
+
+  return (
+    <AuthContext.Provider value={{ status, user, notice, login, logout, refreshUser }}>{children}</AuthContext.Provider>
+  )
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

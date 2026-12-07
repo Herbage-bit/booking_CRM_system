@@ -8,15 +8,52 @@ export interface Clinic {
   closed_on: string | null
 }
 
+/** GET /employees：下拉選單、日曆用的員工清單（不含聯絡資料） */
 export interface Employee {
   employee_id: number
   employee_name: string
-  email: string
   position_id: number
   position_name: string
   clinic_id: number
   clinic_name: string
   on_board_date: string
+  resigned_on: string | null
+}
+
+/** GET /employees?detail=true、GET /employees/{id}：員工管理頁用，只限管理員 */
+export interface EmployeeDetail extends Employee {
+  username: string
+  email: string
+  phone: string | null
+  sex: Sex
+  birth_on: string
+}
+
+export interface Position {
+  position_id: number
+  position_name: string
+}
+
+/** 新增、修改員工共用的欄位 */
+interface EmployeeFields {
+  employee_name: string
+  position_id: number
+  clinic_id: number
+  email: string
+  phone: string | null
+  sex: Sex
+  birth_on: string
+  on_board_date: string
+}
+
+/** 新增員工（POST /employees）：密碼由後端以 bcrypt 雜湊 */
+export interface EmployeeCreateInput extends EmployeeFields {
+  username: string
+  password: string
+}
+
+/** 修改員工（PUT /employees/{id}）：整筆覆蓋；resigned_on 一定要帶，null = 在職（撤銷離職） */
+export interface EmployeeUpdateInput extends EmployeeFields {
   resigned_on: string | null
 }
 
