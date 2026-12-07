@@ -17,6 +17,7 @@ interface AuthState {
   /** 被登出的原因（例如登入已過期），顯示在登入頁 */
   notice: string | null
   login: (username: string, password: string) => Promise<void>
+  loginWithGoogle: (credential: string) => Promise<void>
   logout: () => void
   /** 重新讀取目前登入的員工（改了自己的資料之後） */
   refreshUser: () => Promise<void>
@@ -66,9 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 任何 API 回 401（token 過期）：回到登入頁
   useEffect(() => onUnauthorized((message) => signOut(message)), [signOut])
 
-  const login = useCallback(
-    async (username: string, password: string) => {
-      const result = await api<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } })
+  // 密碼登入與 Google 登入成功後相同：存 token、回到登入者自己的分院、清掉上一位的快取
+  const signIn = useCallback(
+    (result: LoginResponse) => {
       setToken(result.access_token)
       localStorage.removeItem(CLINIC_KEY)
       queryClient.clear()
@@ -77,6 +78,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNotice(null)
     },
     [queryClient],
+  )
+
+  const login = useCallback(
+    async (username: string, password: string) => {
+      signIn(await api<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } }))
+    },
+    [signIn],
+  )
+
+  /** credential：Google Identity Services 回傳的 ID token，由後端驗證並比對白名單 */
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      signIn(await api<LoginResponse>('/auth/google', { method: 'POST', body: { credential } }))
+    },
+    [signIn],
   )
 
   const logout = useCallback(() => signOut(null), [signOut])
@@ -92,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ status, user, notice, login, logout, refreshUser }}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={{ status, user, notice, login, loginWithGoogle, logout, refreshUser }}>{children}</AuthContext.Provider>
   )
 }
 

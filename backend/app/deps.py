@@ -47,15 +47,23 @@ def get_current_employee(
 CurrentEmployee = Annotated[int, Depends(get_current_employee)]
 
 
+_PROFILE_SQL = (
+    "SELECT employee_id, employee_name, username, position_id, position_name, clinic_id, clinic_name"
+    " FROM dbo.vw_employee_details"
+    " WHERE {column} = ? AND (resigned_on IS NULL OR resigned_on > ?)"
+)
+
+
 def employee_profile(employee_id: int) -> dict[str, Any] | None:
     """在職員工的基本資料（含職位、分院名稱）；不存在或已離職回傳 None。
     在職的定義與 SP 的操作者檢查相同：到離職日當天才失去權限。"""
-    rows = db.run(
-        "SELECT employee_id, employee_name, username, position_id, position_name, clinic_id, clinic_name"
-        " FROM dbo.vw_employee_details"
-        " WHERE employee_id = ? AND (resigned_on IS NULL OR resigned_on > ?)",
-        [employee_id, date.today()],
-    )
+    rows = db.run(_PROFILE_SQL.format(column="employee_id"), [employee_id, date.today()])
+    return rows[0] if rows else None
+
+
+def employee_profile_by_email(email: str) -> dict[str, Any] | None:
+    """Google 登入的白名單：email 相同的在職員工（email 全系統唯一，比對不分大小寫）；沒有就回傳 None。"""
+    rows = db.run(_PROFILE_SQL.format(column="email"), [email, date.today()])
     return rows[0] if rows else None
 
 

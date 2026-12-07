@@ -35,6 +35,8 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
   return () => unauthorizedListeners.delete(listener)
 }
 
+const LOGIN_PATHS = ['/auth/login', '/auth/google']
+
 type QueryValue = string | number | boolean | null | undefined | (string | number)[]
 
 interface RequestOptions {
@@ -81,8 +83,8 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     } catch {
       // 回應不是 JSON（例如代理找不到後端），用預設訊息
     }
-    // 登入本身的 401 是「帳號或密碼錯誤」，由登入頁顯示；其他 401 代表 token 失效
-    if (response.status === 401 && path !== '/auth/login') {
+    // 登入本身的 401 是「帳號或密碼錯誤」「沒有登入權限」，由登入頁顯示；其他 401 代表 token 失效
+    if (response.status === 401 && !LOGIN_PATHS.includes(path)) {
       clearToken()
       unauthorizedListeners.forEach((listener) => listener(message))
     }

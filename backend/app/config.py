@@ -21,10 +21,20 @@ class Settings(BaseSettings):
     # （寫入時各 SP 會檢查操作者是否在職；/auth/me 也會檢查）
     jwt_expire_hours: int = 8
     cors_origins: str = ""
+    # Google 登入（白名單：Google 帳號的 email = 在職員工的 email 才能登入）。
+    # client ID 留白 = 不啟用：登入頁不顯示 Google 按鈕，POST /auth/google 回 404。
+    google_client_id: str = ""
+    # 接受哪些網域的 Google 帳號（逗號分隔）。Google Workspace 帳號看 ID token 的 hd；
+    # 一般帳號（沒有 hd）只接受 gmail.com，其他信箱的歸屬不由 Google 管理
+    google_allowed_domains: str = "gmail.com"
 
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def google_allowed_domain_list(self) -> list[str]:
+        return [d.strip().lower() for d in self.google_allowed_domains.split(",") if d.strip()]
 
 
 settings = Settings()

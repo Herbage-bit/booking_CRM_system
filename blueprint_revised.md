@@ -61,7 +61,7 @@ sequenceDiagram
     participant API as FastAPI
     participant DB as SQL Server
 
-    U->>API: 登入（員工：帳號密碼／客戶：Line 登入）
+    U->>API: 登入（員工：帳號密碼或 Google（白名單 = 員工 email）／客戶：Line 登入）
     API-->>U: 發給 JWT（內含 employee_id 或 client_id、角色）
     U->>API: 之後每次請求帶 JWT
     API->>API: 驗證 JWT，檢查角色可否呼叫此 API

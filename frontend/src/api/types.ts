@@ -68,6 +68,11 @@ export interface CurrentUser {
   clinic_name: string
 }
 
+/** GET /auth/config：登入頁需要的設定。google_client_id 為 null = 沒有啟用 Google 登入 */
+export interface AuthConfig {
+  google_client_id: string | null
+}
+
 export interface LoginResponse {
   access_token: string
   token_type: 'bearer'

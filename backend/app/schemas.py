@@ -110,6 +110,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class GoogleLoginRequest(BaseModel):
+    # Google Identity Services 回傳的 ID token（JWT），通常 1–2 KB
+    credential: str = Field(min_length=1, max_length=8192)
+
+
 # ---------- 員工 ----------
 # 長度對應 employee 表的欄位；格式、重複、職位與分院由 SP 檢查（510xx、511xx）
 
