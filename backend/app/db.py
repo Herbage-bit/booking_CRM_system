@@ -81,3 +81,21 @@ def call_procedure(
 
     rows = run(sql, list(params.values()))
     return rows[0] if rows else {}
+
+
+def like_pattern(text: str) -> str:
+    """部分比對用的 LIKE 參數：%text%，text 裡的萬用字元（[ % _）當成一般字元。"""
+    escaped = text.replace("[", "[[]").replace("%", "[%]").replace("_", "[_]")
+    return f"%{escaped}%"
+
+
+INT_MAX = 2_147_483_647
+
+
+def as_id(text: str) -> int | None:
+    """搜尋字串是純數字、且在 INT 範圍內時當成編號（例如病歷號 = client_id）；否則 None。
+    超出範圍的數字（例如完整的手機號碼）不能拿去比對 INT 欄位，SQL Server 會轉型失敗。"""
+    if not text.isascii() or not text.isdigit():
+        return None
+    value = int(text)
+    return value if 0 < value <= INT_MAX else None

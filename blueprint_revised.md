@@ -256,7 +256,7 @@ booking_log{
    - 一般查詢（日曆、預約列表）：後端直接 `SELECT` view，由 Python 以參數化查詢組合篩選條件（日期區間、分院、治療師、狀態等可選條件）、排序與分頁，方便客製化調整。
    - `vw_booking_detail` 不 join `booking_log`（一筆預約有多筆 log，會讓列數倍增），操作歷程另外查。
    - `vw_booking_log_detail`：預約操作歷程，「一筆 log 一列」。療程、治療師、分院、時段從 log 的快照 join（不是 booking 目前的值）。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢，前端比較相鄰兩筆即可顯示「療程 A → 療程 B」✅ 已完成
-   - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）。CRM 頁面與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
+   - `vw_client_purchased`：客戶購買紀錄與剩餘堂數，「一筆購買紀錄一列」（含尚未約過的療程）；另含客戶電話與所屬分院、療程售價、購買與退費的操作者姓名。CRM 頁面、療程管理（依分院、購買或退費時間篩選）與預約時挑選療程都由後端 `SELECT` 這個 view 再組 WHERE ✅ 已完成
    - `vw_employee_performance_detail`：業績明細，「一堂已完成（completed）的課一列」，建在 `vw_booking_detail` 上（`WHERE status = completed`），單堂價直接沿用，只多算抽成金額（`single_session_price` × 抽成比例）。view 裡不彙總；後端以 `WHERE`（治療師、分院（時段所在分院 `clinic_id`）、`started_at` 區間，前含後不含）篩選後，再依需要的維度 `GROUP BY`（例如各療程堂數、各治療師抽成合計）✅ 已完成
    - 基本資料 view：base table 不開放讀取，下拉選單與列表一律讀 view（即使表格沒有敏感欄位也不直接授權）。欄位逐一列出、不用 `SELECT *`，table 新增欄位時再決定要不要公開 ✅ 已完成
      1. `vw_client_details`：客戶列表與搜尋（姓名、電話），含所屬分院名稱與 email。CRM 客戶頁由後端組 WHERE。不輸出 `line_id` 原始值（個資），只輸出 `is_line_bound`；推播與 LIFF 綁定需要時另外寫 SP 或 view 給後端
@@ -289,7 +289,7 @@ booking_log{
    1. usp_add_client: 新增客戶資料（`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複，email 選填並檢查格式）✅ 已完成
    2. usp_update_client: 修改客戶資料，整筆覆蓋（不改 `position_id`、`line_id`、所屬分院）；檢查電話與 email 不與同分院的其他客戶重複 ✅ 已完成
    3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
-   4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約；已完成的課不擋）✅ 已完成
+   4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約、還沒全數完課；部分完課可以退）✅ 已完成
    - 治療紀錄
    1. usp_save_therapy_record: 寫入或修改治療紀錄（`booking.therapy_record`），只限 `completed` 的預約，完課後仍可修改；檢查操作者在職 ⬜ 待辦
       - 目前沒有任何 SP 寫入 `therapy_record`，「報到 → 填寫治療紀錄 → 完課」的流程缺這一步

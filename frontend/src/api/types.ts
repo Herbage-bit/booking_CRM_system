@@ -89,15 +89,29 @@ export interface Purchase {
   purchased_id: number
   client_id: number
   client_name: string
+  phone: string | null
+  /** 客戶所屬分院 */
+  clinic_visit: number
+  clinic_name: string
   purchased_list_id: number
   list_name: string
+  /** 整個療程的售價 */
+  price: number
   session_count: number
+  /** booked + completed（fn_get_used_session_count） */
   used_count: number
   remaining_count: number
   purchased_at: string
+  purchased_operator: number
+  purchased_operator_name: string
   refund_at: string | null
   refund_reason: string | null
+  refund_operator: number | null
+  refund_operator_name: string | null
 }
+
+/** 療程管理的狀態篩選：使用中、已用完、已退費 */
+export type PurchaseStatus = 'active' | 'used_up' | 'refunded'
 
 export interface Therapy {
   list_id: number

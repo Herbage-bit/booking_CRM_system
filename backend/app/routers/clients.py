@@ -17,12 +17,6 @@ CLIENT_COLUMNS = (
 )
 
 
-def _like_pattern(text: str) -> str:
-    # LIKE 的萬用字元當成一般字元
-    escaped = text.replace("[", "[[]").replace("%", "[%]").replace("_", "[_]")
-    return f"%{escaped}%"
-
-
 def _get_client(client_id: int) -> dict:
     rows = db.run(f"SELECT {CLIENT_COLUMNS} FROM dbo.vw_client_details WHERE client_id = ?", [client_id])
     if not rows:
@@ -36,19 +30,32 @@ def search_clients(
     clinic_id: int | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
-    """q：姓名、電話或 email 的部分字串。clinic_id：只查這間分院的客戶（客戶資料依分院隔離，約課時一定要帶）。"""
+    """q：姓名、電話或 email 的部分字串，或病歷號（client_id，完全相符）。
+    clinic_id：只查這間分院的客戶（客戶資料依分院隔離，約課時一定要帶）。
+    依病歷號（client_id）小到大；病歷號完全相符的排在最前面（打「12」時電話含 12 的客戶也會列出來）。
+    """
     where, params = [], []
+    record_no = None
     if q and q.strip():
-        pattern = _like_pattern(q.strip())
-        where.append("(client_name LIKE ? OR phone LIKE ? OR email LIKE ?)")
+        text = q.strip()
+        pattern = db.like_pattern(text)
+        conditions = ["client_name LIKE ?", "phone LIKE ?", "email LIKE ?"]
         params += [pattern, pattern, pattern]
+        record_no = db.as_id(text)
+        if record_no is not None:
+            conditions.append("client_id = ?")
+            params.append(record_no)
+        where.append(f"({' OR '.join(conditions)})")
     if clinic_id is not None:
         where.append("clinic_visit = ?")
         params.append(clinic_id)
     sql = f"SELECT TOP (?) {CLIENT_COLUMNS} FROM dbo.vw_client_details"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    return db.run(sql + " ORDER BY client_name, client_id", [limit, *params])
+    if record_no is None:
+        return db.run(sql + " ORDER BY client_id", [limit, *params])
+    order = " ORDER BY CASE WHEN client_id = ? THEN 0 ELSE 1 END, client_id"
+    return db.run(sql + order, [limit, *params, record_no])
 
 
 @router.post("", status_code=201)

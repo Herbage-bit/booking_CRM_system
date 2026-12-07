@@ -16,6 +16,7 @@ import type {
   PerformanceGroup,
   PerformanceReport,
   Purchase,
+  PurchaseStatus,
   RebuyReport,
   SlotInput,
   Therapy,
@@ -232,12 +233,31 @@ function useInvalidatePurchases() {
     ])
 }
 
-export function usePurchaseCourse(clientId: number) {
+export function usePurchaseCourse() {
   const invalidate = useInvalidatePurchases()
   return useMutation({
-    mutationFn: (purchasedListId: number) =>
+    mutationFn: ({ clientId, purchasedListId }: { clientId: number; purchasedListId: number }) =>
       api<Purchase>(`/clients/${clientId}/purchases`, { method: 'POST', body: { purchased_list_id: purchasedListId } }),
     onSuccess: invalidate,
+  })
+}
+
+/** 療程管理：date_field 決定 from / to 篩購買時間還是退費時間（退費紀錄） */
+export interface PurchaseFilter {
+  clinic_id: number
+  q?: string
+  list_id?: number
+  status?: PurchaseStatus
+  date_field: 'purchased_at' | 'refund_at'
+  from?: string
+  to?: string
+}
+
+export function usePurchaseList(filter: PurchaseFilter) {
+  return useQuery({
+    queryKey: ['purchases', 'list', filter],
+    queryFn: () => api<Purchase[]>('/purchases', { query: { ...filter, limit: 500 } }),
+    placeholderData: (previous) => previous,
   })
 }
 

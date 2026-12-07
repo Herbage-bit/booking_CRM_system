@@ -4,7 +4,7 @@
  */
 
 import { ArrowLeftOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Descriptions, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
@@ -13,13 +13,14 @@ import {
   useClientBookings,
   useClientPurchases,
   useEmployees,
-  useRefund,
 } from '../api/queries'
 import type { Booking, Client, ClientCancel, Purchase } from '../api/types'
 import BookingDrawer from '../components/BookingDrawer'
 import ClientFormModal from '../components/ClientFormModal'
 import PurchaseModal from '../components/PurchaseModal'
-import ReasonModal from '../components/ReasonModal'
+import PurchaseStatusTag from '../components/PurchaseStatusTag'
+import RefundButton from '../components/RefundButton'
+import RefundModal from '../components/RefundModal'
 import { STATUS_COLOR, STATUS_LABEL } from '../lib/bookingRules'
 import dayjs, { formatRange } from '../lib/dayjs'
 import { SEX_LABEL } from '../lib/labels'
@@ -67,7 +68,7 @@ function ClientDetail({ client: c }: { client: Client }) {
           </Button>
         }
       >
-        <Descriptions column={{ xs: 1, md: 3 }} size="small">
+        <Descriptions column={{ xs: 1, md: 3 }}>
           <Descriptions.Item label="電話">{c.phone ?? muted}</Descriptions.Item>
           <Descriptions.Item label="Email">{c.email ?? muted}</Descriptions.Item>
           <Descriptions.Item label="性別">{SEX_LABEL[c.sex]}</Descriptions.Item>
@@ -75,7 +76,7 @@ function ClientDetail({ client: c }: { client: Client }) {
             {dayjs(c.birth_on).format('YYYY/MM/DD')}（{dayjs().diff(c.birth_on, 'year')} 歲）
           </Descriptions.Item>
           <Descriptions.Item label="初診日">{dayjs(c.first_visit_on).format('YYYY/MM/DD')}</Descriptions.Item>
-          <Descriptions.Item label="客戶編號">{c.client_id}</Descriptions.Item>
+          <Descriptions.Item label="病歷號">{c.client_id}</Descriptions.Item>
         </Descriptions>
       </Card>
 
@@ -91,15 +92,8 @@ function ClientDetail({ client: c }: { client: Client }) {
 
 // ---------- 購買紀錄 ----------
 
-function purchaseState(p: Purchase) {
-  if (p.refund_at) return <Tag color="red">已退費</Tag>
-  if (p.remaining_count <= 0) return <Tag>已用完</Tag>
-  return <Tag color="blue">使用中</Tag>
-}
-
 function PurchaseSection({ client }: { client: Client }) {
   const purchases = useClientPurchases(client.client_id)
-  const refund = useRefund()
   const [purchasing, setPurchasing] = useState(false)
   const [refunding, setRefunding] = useState<Purchase | null>(null)
 
@@ -115,7 +109,6 @@ function PurchaseSection({ client }: { client: Client }) {
       {purchases.isError && <Alert type="error" showIcon title={purchases.error.message} style={{ marginBottom: 12 }} />}
       <Table<Purchase>
         rowKey="purchased_id"
-        size="small"
         scroll={{ x: 'max-content' }}
         loading={purchases.isLoading}
         dataSource={purchases.data ?? []}
@@ -140,41 +133,21 @@ function PurchaseSection({ client }: { client: Client }) {
           {
             title: '狀態',
             key: 'state',
-            render: (_, p) =>
-              p.refund_at ? (
-                <Tooltip title={`${dayjs(p.refund_at).format(DATETIME)}${p.refund_reason ? `：${p.refund_reason}` : ''}`}>
-                  {purchaseState(p)}
-                </Tooltip>
-              ) : (
-                purchaseState(p)
-              ),
+            render: (_, p) => <PurchaseStatusTag purchase={p} />,
           },
           {
             title: '',
             key: 'actions',
             align: 'right',
-            render: (_, p) =>
-              !p.refund_at && (
-                <Button size="small" danger onClick={() => setRefunding(p)}>
-                  退費
-                </Button>
-              ),
+            render: (_, p) => <RefundButton purchase={p} onClick={() => setRefunding(p)} />,
           },
         ]}
       />
 
-      {purchasing && <PurchaseModal client={client} onClose={() => setPurchasing(false)} />}
-      <ReasonModal
-        open={refunding !== null}
-        title={`退費：${refunding?.list_name ?? ''}`}
-        description="退費後不能恢復，這筆購買也不能再約課。還有「已預約」的時段要先取消；已完課的堂數照樣算治療師業績。"
-        okText="確認退費"
-        danger
-        placeholder="退費原因（選填）"
-        maxLength={100}
-        onSubmit={(reason) => refund.mutateAsync({ purchasedId: refunding!.purchased_id, reason })}
-        onClose={() => setRefunding(null)}
-      />
+      {purchasing && (
+        <PurchaseModal client={client} clinicId={client.clinic_visit} onClose={() => setPurchasing(false)} />
+      )}
+      <RefundModal purchase={refunding} onClose={() => setRefunding(null)} />
     </Card>
   )
 }
@@ -200,7 +173,6 @@ function BookingSection({ clientId }: { clientId: number }) {
             children: (
               <Table<Booking>
                 rowKey="booking_id"
-                size="small"
                 scroll={{ x: 'max-content' }}
                 loading={data.isLoading}
                 dataSource={bookings}
@@ -230,7 +202,6 @@ function BookingSection({ clientId }: { clientId: number }) {
             children: (
               <Table<ClientCancel>
                 rowKey="log_id"
-                size="small"
                 scroll={{ x: 'max-content' }}
                 loading={data.isLoading}
                 dataSource={cancels}

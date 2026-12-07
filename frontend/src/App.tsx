@@ -10,11 +10,13 @@ import { Button, Layout, Menu, Select, Space, Tag, Tooltip, Typography } from 'a
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useClinics, useEmployees } from './api/queries'
+import LargeUI from './components/LargeUI'
 import { useAppSettings } from './context/AppSettings'
 import dayjs from './lib/dayjs'
 import CalendarPage from './pages/CalendarPage'
 import ClientDetailPage from './pages/ClientDetailPage'
 import ClientsPage from './pages/ClientsPage'
+import PurchasesPage from './pages/PurchasesPage'
 import ReportsPage from './pages/ReportsPage'
 
 const { Header, Sider, Content } = Layout
@@ -48,11 +50,21 @@ export default function App() {
         <Menu
           theme="dark"
           mode="inline"
+          // 客戶頁（/clients/:id）也算在「客戶列表」底下
           selectedKeys={[`/${location.pathname.split('/')[1]}`]}
+          defaultOpenKeys={['clients-menu']}
           onClick={({ key }) => navigate(key)}
           items={[
             { key: '/calendar', icon: <CalendarOutlined />, label: '日曆' },
-            { key: '/clients', icon: <TeamOutlined />, label: '客戶' },
+            {
+              key: 'clients-menu',
+              icon: <TeamOutlined />,
+              label: '客戶',
+              children: [
+                { key: '/clients', label: '客戶列表' },
+                { key: '/purchases', label: '療程管理' },
+              ],
+            },
             { key: '/reports', icon: <BarChartOutlined />, label: '報表' },
           ]}
         />
@@ -98,9 +110,10 @@ export default function App() {
         <Content className="app-content">
           <Routes>
             <Route path="/calendar" element={<CalendarPage />} />
-            <Route path="/clients" element={<ClientsPage />} />
-            <Route path="/clients/:clientId" element={<ClientDetailPage />} />
-            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/clients" element={<LargeUI><ClientsPage /></LargeUI>} />
+            <Route path="/clients/:clientId" element={<LargeUI><ClientDetailPage /></LargeUI>} />
+            <Route path="/purchases" element={<LargeUI><PurchasesPage /></LargeUI>} />
+            <Route path="/reports" element={<LargeUI><ReportsPage /></LargeUI>} />
             <Route path="*" element={<Navigate to="/calendar" replace />} />
           </Routes>
         </Content>

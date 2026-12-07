@@ -200,12 +200,13 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50802 | 該筆訂單不存在，無法退費 | `@purchased_id` 不存在 | transaction 內（`UPDLOCK`） |
 | 50803 | 此筆訂單已經退費了 | `refund_at` 不為 NULL | transaction 內 |
 | 50804 | 請先取消還存在的預約，再退費 | 有使用這筆購買紀錄、狀態為 `booked` 的預約 | transaction 內 |
+| 50805 | 該筆訂單已全數完成，無法退費 | 完課堂數（`fn_get_used_session_count`，此時已沒有 `booked`）≥ 療程堂數 | transaction 內 |
 
-檢查順序：50801 → 50802 → 50803 → 50804
+檢查順序：50801 → 50802 → 50803 → 50804 → 50805
 
 50804 必須在鎖住購買紀錄之後才檢查。`usp_booking_client`、`usp_change_booking_purchase` 把預約掛到購買紀錄前，也會先用 `UPDLOCK` 鎖住同一列並檢查 `refund_at`，所以這一列就是兩邊的關卡：退費先拿到鎖，預約就會等退費完成後拿到 50106 / 50307；預約先拿到鎖，退費就會等預約完成後拿到 50804。查 `booking` 只是一般讀取（走 `ix_booking_purchased_id`），不鎖 `booking`，也就不違反 `booking` → `client_purchased` → `client` 的鎖定順序。
 
-只擋 `booked`：已完成（`completed`）的課照樣可以退費，退款金額另外計算；時段已過但還沒改成 `completed` 的 `booked` 也會被擋，要先處理狀態。`refund_at` 與 `refund_operator` 在同一個 UPDATE 寫入（`ck_client_purchased_refund_operator`）。`@refund_reason` 選填，空白存成 NULL。
+部分完課的購買可以退費（退剩下的堂數，退款金額另外計算）；全部堂數都完課就沒有可退的，擋下 50805。50805 放在 50804 之後：先擋掉 `booked`，`fn_get_used_session_count` 算出的就只剩完課堂數（`no_show` 不扣堂，所以有未到課的購買不算全數完成）。時段已過但還沒改成 `completed` 的 `booked` 也會被擋，要先處理狀態。`refund_at` 與 `refund_operator` 在同一個 UPDATE 寫入（`ck_client_purchased_refund_operator`）。`@refund_reason` 選填，空白存成 NULL。
 
 ## 操作紀錄（booking_log）
 

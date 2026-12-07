@@ -17,7 +17,7 @@ const SERIES = '#257de0'
 const GRID = '#f0f0f0'
 const AXIS_TEXT = '#666666'
 const TEXT = '#191919'
-const TICK = { fill: AXIS_TEXT, fontSize: 12 }
+const TICK = { fill: AXIS_TEXT, fontSize: 14 }
 const MAX_DAYS = 366
 
 export default function ReportsPage() {
@@ -153,11 +153,9 @@ function PerformanceTab() {
       </Space>
 
       <Card
-        size="small"
         title={`${METRICS[metric].label}・依${GROUP_LABEL[report.data?.group_by ?? groupBy]}`}
         extra={
           <Segmented<Metric>
-            size="small"
             value={metric}
             onChange={setMetric}
             options={(Object.keys(METRICS) as Metric[]).map((value) => ({ value, label: METRICS[value].label }))}
@@ -195,7 +193,7 @@ function PerformanceTab() {
               <Bar dataKey={metric} fill={SERIES} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false}>
                 {/* 分組少時在柱頂標數字；日期分組柱子多，只靠滑過提示 */}
                 {!isDay && chartRows.length <= 12 && (
-                  <LabelList dataKey={metric} position="top" fill={AXIS_TEXT} fontSize={12} formatter={(v) => format(Number(v))} />
+                  <LabelList dataKey={metric} position="top" fill={AXIS_TEXT} fontSize={14} formatter={(v) => format(Number(v))} />
                 )}
               </Bar>
             </BarChart>
@@ -205,7 +203,6 @@ function PerformanceTab() {
 
       <Table<PerformanceRow>
         rowKey={(r) => String(r.group_key)}
-        size="small"
         scroll={{ x: 'max-content' }}
         loading={report.isFetching}
         dataSource={rows}
@@ -291,7 +288,7 @@ function RebuyTab() {
         <Statistic title="有效購買的客戶" loading={report.isLoading} value={overall?.client_count ?? '—'} />
       </Space>
 
-      <Card size="small" title="各治療師續課率">
+      <Card title="各治療師續課率">
         {charted.length === 0 ? (
           <Empty description="沒有治療師有客戶" />
         ) : (
@@ -325,7 +322,7 @@ function RebuyTab() {
                 // 0% 的長條寬度為 0 會被 Recharts 略過、連數字都不畫；留 2px 標出「是 0，不是沒資料」
                 minPointSize={2}
               >
-                <LabelList dataKey="rebuy_rate" position="right" fill={AXIS_TEXT} fontSize={12} formatter={(v) => formatRate(Number(v))} />
+                <LabelList dataKey="rebuy_rate" position="right" fill={AXIS_TEXT} fontSize={14} formatter={(v) => formatRate(Number(v))} />
               </Bar>
             </BarChart>
           </ResponsiveContainer>
@@ -334,7 +331,6 @@ function RebuyTab() {
 
       <Table<RebuyRow>
         rowKey="employee_id"
-        size="small"
         scroll={{ x: 'max-content' }}
         loading={report.isFetching}
         dataSource={rows}

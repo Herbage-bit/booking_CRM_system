@@ -1,5 +1,6 @@
 /**
- * 客戶列表：只列目前分院的客戶（客戶資料依分院隔離），搜尋姓名、電話、email。
+ * 客戶列表：只列目前分院的客戶（客戶資料依分院隔離），搜尋姓名、電話、email 或病歷號。
+ * 病歷號就是 client_id（建檔時由資料庫編號，之後不變）。
  * 點一列進客戶頁；右上角新增客戶。
  */
 
@@ -49,15 +50,14 @@ export default function ClientsPage() {
       <Input
         allowClear
         prefix={<SearchOutlined />}
-        placeholder="搜尋姓名、電話或 email"
+        placeholder="搜尋姓名、電話、email 或病歷號"
         value={input}
         onChange={(e) => setInput(e.target.value)}
-        style={{ maxWidth: 360, marginBottom: 16 }}
+        style={{ maxWidth: 400, marginBottom: 16 }}
       />
       {clients.isError && <Alert type="error" showIcon title={clients.error.message} style={{ marginBottom: 12 }} />}
       <Table<Client>
         rowKey="client_id"
-        size="middle"
         scroll={{ x: 'max-content' }}
         loading={clients.isFetching}
         dataSource={rows}
@@ -65,6 +65,7 @@ export default function ClientsPage() {
         onRow={(c) => ({ onClick: () => navigate(`/clients/${c.client_id}`), style: { cursor: 'pointer' } })}
         locale={{ emptyText: q ? '找不到符合的客戶' : '這間分院還沒有客戶' }}
         columns={[
+          { title: '病歷號', dataIndex: 'client_id', width: 100 },
           { title: '姓名', dataIndex: 'client_name', render: (v: string) => <strong>{v}</strong> },
           { title: '電話', dataIndex: 'phone', render: (v: string | null) => v ?? <Typography.Text type="secondary">—</Typography.Text> },
           { title: 'Email', dataIndex: 'email', render: (v: string | null) => v ?? <Typography.Text type="secondary">—</Typography.Text> },

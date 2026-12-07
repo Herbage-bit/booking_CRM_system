@@ -28,6 +28,27 @@ def test_client_search_matches_email(client):
     assert with_email["client_id"] in {r["client_id"] for r in rows}
 
 
+def test_client_list_sorted_by_record_number(client):
+    rows = client.get("/api/clients", params={"clinic_id": 1, "limit": 100}).json()
+    ids = [c["client_id"] for c in rows]
+    assert ids == sorted(ids)
+
+
+def test_client_search_by_record_number(client):
+    """病歷號（client_id）完全相符的排第一；電話、姓名的部分比對照常"""
+    target = client.get("/api/clients", params={"limit": 100}).json()[-1]
+    rows = client.get("/api/clients", params={"q": str(target["client_id"])}).json()
+    assert rows[0]["client_id"] == target["client_id"]
+
+
+def test_client_search_long_number_is_phone_not_id(client):
+    """超出 INT 的數字（完整手機號碼）只比對電話，不能讓 SQL Server 轉型失敗"""
+    target = next(c for c in client.get("/api/clients", params={"limit": 100}).json() if c["phone"])
+    r = client.get("/api/clients", params={"q": target["phone"]})
+    assert r.status_code == 200
+    assert target["client_id"] in {c["client_id"] for c in r.json()}
+
+
 def test_create_client_requires_operator(client):
     assert client.post("/api/clients", json=NEW_CLIENT).status_code == 401
 
@@ -94,6 +115,62 @@ def test_refund_blocked_while_booked(client):
     r = client.post(f"/api/purchases/{booked[0]['purchased_id']}/refund", json={}, headers=OPERATOR)
     assert r.status_code == 409
     assert r.json()["code"] == 50804
+
+
+def test_refund_blocked_when_all_sessions_completed(client):
+    """全部堂數都完課（且沒有 booked）的購買不能退費"""
+    for p in client.get("/api/purchases", params={"status": "used_up", "limit": 500}).json():
+        bookings = client.get(f"/api/clients/{p['client_id']}/bookings").json()["bookings"]
+        if any(b["purchased_id"] == p["purchased_id"] and b["status"] == "booked" for b in bookings):
+            continue  # 有 booked 會先被 50804 擋下
+        r = client.post(f"/api/purchases/{p['purchased_id']}/refund", json={}, headers=OPERATOR)
+        assert r.status_code == 409
+        assert r.json() == {"code": 50805, "message": "該筆訂單已全數完成，無法退費"}
+        return
+    raise AssertionError("seed 應該有全數完課的購買紀錄")
+
+
+# ---------- 療程管理 ----------
+
+
+def test_purchases_filter_by_clinic_and_status(client):
+    rows = client.get("/api/purchases", params={"clinic_id": 1, "status": "active"}).json()
+    assert rows
+    assert all(r["clinic_visit"] == 1 and r["refund_at"] is None and r["remaining_count"] > 0 for r in rows)
+    assert all(r["purchased_operator_name"] for r in rows)
+
+
+def test_purchases_sorted_by_date_field(client):
+    rows = client.get("/api/purchases", params={"limit": 500}).json()
+    assert [r["purchased_at"] for r in rows] == sorted((r["purchased_at"] for r in rows), reverse=True)
+    refunds = client.get("/api/purchases", params={"date_field": "refund_at"}).json()
+    assert all(r["refund_at"] and r["refund_operator_name"] for r in refunds)
+    assert [r["refund_at"] for r in refunds] == sorted((r["refund_at"] for r in refunds), reverse=True)
+
+
+def test_purchases_date_range(client):
+    start = datetime(2026, 9, 1)
+    rows = client.get(
+        "/api/purchases", params={"from": start.isoformat(), "to": (start + timedelta(days=30)).isoformat()}
+    ).json()
+    assert all("2026-09-01" <= r["purchased_at"] < "2026-10-01" for r in rows)
+
+
+def test_purchases_search_by_phone(client):
+    target = next(c for c in client.get("/api/clients", params={"limit": 100}).json() if c["phone"])
+    rows = client.get("/api/purchases", params={"q": target["phone"]}).json()
+    assert all(r["phone"] == target["phone"] for r in rows)
+
+
+def test_purchases_search_by_record_number(client):
+    some = client.get("/api/purchases", params={"limit": 1}).json()[0]
+    rows = client.get("/api/purchases", params={"q": str(some["client_id"]), "limit": 500}).json()
+    assert some["purchased_id"] in {r["purchased_id"] for r in rows}
+
+
+def test_purchases_reject_unknown_filters(client):
+    assert client.get("/api/purchases", params={"status": "all; DROP TABLE x"}).status_code == 422
+    assert client.get("/api/purchases", params={"date_field": "client_id"}).status_code == 422
 
 
 def test_client_bookings_belong_to_client(client):

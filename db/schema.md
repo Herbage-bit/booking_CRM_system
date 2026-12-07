@@ -173,7 +173,7 @@ stateDiagram-v2
 - **客戶電話**：有填的電話在**同一分院內**不可重複；不同分院可以相同（同一個人各分院各一筆）。沒留電話存 NULL。由 filtered unique index `uq_client_phone_clinic_visit`（V011，取代 V008 的 `uq_client_phone`）保證；`usp_add_client`、`usp_update_client` 仍會先檢查，以回傳中文錯誤訊息。LINE 帳號也一樣是同分院內不可重複（`uq_client_line_id_clinic_visit`），同一個人在各分院的 client 可以綁同一個 LINE；綁定時以手機號碼或 `line_id` 找出這個人在各分院的資料（兩個索引都以 `phone` / `line_id` 為第一欄，查得到）。
 - **客戶 email**（V012）：選填，規則與電話相同：有填的在同一分院內不可重複，不同分院可以相同，沒留存 NULL。由 filtered unique index `uq_client_email_clinic_visit` 保證；`usp_add_client`、`usp_update_client` 先檢查格式與重複，以回傳中文錯誤訊息。不用一般的 UNIQUE constraint，因為 SQL Server 的 UNIQUE 把 NULL 視為相同的值，同一分院只能有一位客戶沒填 email。
 - **員工 email**（V012）：必填，全系統不可重複（`uq_employee_email`），之後可能用於登入。V012 之前的員工以 `employee<編號>@placeholder.invalid` 回填（`.invalid` 是保留網域，寄不出去），要由管理員改成真正的 email；目前沒有修改員工的 SP。
-- **退費**：`refund_at` 有值就視為已退費，不可再約課。退費後不能恢復。
+- **退費**：`refund_at` 有值就視為已退費，不可再約課。退費後不能恢復。全部堂數都已完課的購買不能退費（沒有可退的堂數）；部分完課可以退。
 - **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次，所以不另開 log 表，操作者直接記在同一列：`purchased_operator`（必填）、`refund_operator`（與 `refund_at` 同時有值或同時為 NULL，`ck_client_purchased_refund_operator`）。記的是在系統上操作的員工（通常是櫃台），不是銷售人員，不用來算業績。V007 之前的紀錄以編號最小的管理員回填。
 - **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；離職日之前已開好的時段照常可以預約，離職日當天（含）之後的時段則不能預約（`usp_booking_client` 50110）。作為操作者時，到 `resigned_on` 當天才失去權限。三者刻意不同。
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
@@ -234,7 +234,7 @@ stateDiagram-v2
 |---|---|---|
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
 | `fn_rebuy_rate` | 續課率：截止時間前的客戶數（`client_count`）、續課客戶數（`client_rebuy_count`）與續課率（`rebuy_rate`，%），回傳一列。參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`，後兩個傳 NULL 表示不篩選；參數都在彙總前套用，所以用 function 而不是 view。T-SQL 的 function 參數即使有預設值也不能省略，要傳 NULL 或 `DEFAULT`：`SELECT * FROM dbo.fn_rebuy_rate(@before, NULL, NULL)`。列出每位員工：`FROM dbo.employee AS e CROSS APPLY dbo.fn_rebuy_rate(@before, e.employee_id, NULL)` | 已完成 |
-| `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程） | 已完成 |
+| `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程）；另含客戶電話與所屬分院（`clinic_visit`、`clinic_name`）、療程售價、購買與退費的操作者姓名（療程管理用） | 已完成 |
 | `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、分院、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 ；`canceled_by` 由 `action`、`to_status` 推得（客戶取消 → `pending`、員工取消 → `canceled`） | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
 | `usp_booking_client` | 客戶預約時段（book），含堂數、客戶時段重疊與治療師離職檢查 | 已完成 |
@@ -245,7 +245,7 @@ stateDiagram-v2
 | `usp_change_status` | 取消、報到完課、爽約（cancel / complete / no_show）；取消也涵蓋撤掉空時段 | 已完成 |
 | `usp_add_client` | 新增客戶，`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複（email 選填，另檢查格式），`@client_id` 回傳新編號 | 已完成 |
 | `usp_purchase_course` | 購買療程，操作者記在 `purchased_operator`；檢查操作者在職、療程存在且未停售、客戶存在，`@purchased_id` 回傳新編號 | 已完成 |
-| `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約（鎖住購買紀錄後才檢查） | 已完成 |
+| `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約、還沒全數完課（鎖住購買紀錄後才檢查） | 已完成 |
 | `usp_update_client` | 修改客戶資料（姓名、電話、email、性別、生日、初診日），整筆覆蓋；不改 `position_id`、`line_id`、所屬分院（V011 拿掉 `@clinic_visit`）。檢查電話與 email 不與同分院的其他客戶重複（email 另檢查格式） | 已完成 |
 | `vw_client_details` | 客戶列表與搜尋，一位客戶一列，含所屬分院名稱與 `email`。不輸出 `line_id` 原始值，只輸出 `is_line_bound`（BIT，是否已綁定 LINE） | 已完成 |
 | `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`、`email`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |
