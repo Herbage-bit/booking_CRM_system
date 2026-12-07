@@ -255,6 +255,7 @@ stateDiagram-v2
 | `vw_therapy_list_details` | 療程清單，一個品項一列（含已停售）。買課時由後端篩 `retired_on IS NULL`；單堂價不在這裡算 | 已完成 |
 | `vw_clinic_details` | 分院清單，一家分院一列（含已停業）。客戶建檔時由後端篩 `closed_on IS NULL` | 已完成 |
 | `usp_update_employee` | 修改員工資料、轉調分院、登記離職日，整筆覆蓋（`@resigned_on` 傳 NULL = 撤銷離職）；只限在職的管理員。不改 `username` 與密碼。已離職的員工也可以改；停業只在轉院時檢查；email 全系統不重複；離職日（含）之後還有 `booked` 的時段就擋下（範圍鎖住 `booking`，避免同時預約） | 已完成 |
+| `usp_set_employee_password` | 設定員工密碼：管理員重設任何員工，或員工修改自己的；只傳入 bcrypt hash（只檢查格式）。本人修改時，舊密碼由後端比對 | 已完成 |
 | `vw_position_details` | 職位清單，一個職位一列（1 管理員、2 員工、3 客戶）。新增、修改員工的職位下拉選單由後端篩 `position_id IN (1, 2)` | 已完成 |
 | `usp_add_employee` | 新增員工，只限在職的管理員（`@operator` 的 `position_id` = 1）；密碼由後端 bcrypt 雜湊後傳入 `@password_hash`（只檢查格式）。`position_id` 只能是 1 / 2，email 必填並檢查格式，`username`、`email` 全系統不可重複（各自加範圍鎖，順序 username → email），分院存在且未停業，`@employee_id` 回傳新編號 | 已完成 |
 

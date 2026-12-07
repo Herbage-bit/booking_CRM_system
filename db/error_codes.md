@@ -22,6 +22,7 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50901–50999 | `usp_save_therapy_record` | 寫治療紀錄 |
 | 51001–51099 | `usp_add_employee` | 新增員工（管理員） |
 | 51101–51199 | `usp_update_employee` | 修改員工資料、轉調分院、登記離職（管理員） |
+| 51201–51299 | `usp_set_employee_password` | 設定員工密碼（管理員重設、本人修改） |
 
 代碼一經使用就不要改變意義；檢查拿掉後，該代碼保留不再重複使用。
 
@@ -283,6 +284,18 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 為什麼要鎖 `booking`：員工那一列的 `UPDLOCK` 擋不住 `usp_booking_client`，它讀員工的離職日只拿 S 鎖，跟 U 鎖相容，會讀到舊值而預約成功。在 `booking` 加範圍鎖後，兩邊會排隊：這裡先鎖，預約就等這裡完成、讀到新的離職日被 50110 擋下；預約先鎖，這裡就等預約完成、看到那筆 `booked` 擋下 51115。鎖的順序是 `employee` → `booking`，`usp_booking_client` 是 `booking` → `employee`（只讀、不等），不會 deadlock。不改成讓 `usp_booking_client` 讀員工時加 `UPDLOCK`，因為那樣兩邊都要等對方，會 deadlock。
 
 `usp_reschedule_booking` 改派治療師時也先鎖員工再讀離職日（50205），所以同時改派也不會漏擋。
+
+## `usp_set_employee_password`（512xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 51201 | 操作者不存在、已離職，或不是管理員也不是本人 | `@operator` 不存在、`resigned_on` ≤ 今天，或 `position_id` 不是 1 且不等於 `@employee_id` | transaction 前 |
+| 51202 | 密碼雜湊格式不正確 | 同 51004 | transaction 前 |
+| 51203 | 員工不存在 | `@employee_id` 不存在（UPDATE 影響 0 列） | transaction 內 |
+
+檢查順序：51201 → 51202 → 51203
+
+管理員可以重設任何員工的密碼；員工只能改自己的。員工自己改密碼時，「舊密碼是否正確」由後端以 bcrypt 比對（SQL Server 沒有 bcrypt），比對通過才呼叫這支 SP；管理員重設不需要舊密碼。已離職的員工也可以被重設（登入時另外擋離職）。只動 `employee` 一列，不需要範圍鎖。
 
 ## 操作紀錄（booking_log）
 
