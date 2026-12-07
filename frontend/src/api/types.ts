@@ -41,6 +41,8 @@ export interface Booking {
   created_at: string
   booked_at: string | null
   completed_at: string | null
+  /** 治療紀錄：只有單筆查詢（GET /bookings/{id}）有；每段開頭是 [yyyy-mm-dd hh:mi 操作者] */
+  therapy_record?: string | null
 }
 
 export interface BookingLog {

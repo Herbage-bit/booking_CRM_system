@@ -1,4 +1,4 @@
-/** 預約詳情：狀態、客戶、療程與剩餘堂數，所有操作按鈕，以及操作歷程。 */
+/** 預約詳情：狀態、客戶、療程與剩餘堂數，所有操作按鈕，治療紀錄（已完課才有），以及操作歷程。 */
 
 import { App, Button, Descriptions, Divider, Drawer, Popconfirm, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { useState, type ReactNode } from 'react'
@@ -22,6 +22,7 @@ import BookModal from './BookModal'
 import ChangePurchaseModal from './ChangePurchaseModal'
 import ReasonModal from './ReasonModal'
 import RescheduleModal from './RescheduleModal'
+import TherapyRecord from './TherapyRecord'
 
 interface Props {
   bookingId: number | null
@@ -132,6 +133,13 @@ function BookingDetail({ booking, therapists }: { booking: Booking; therapists: 
         <Space wrap style={{ marginTop: 16 }}>
           {actions}
         </Space>
+      )}
+
+      {booking.status === 'completed' && (
+        <>
+          <Divider titlePlacement="start">治療紀錄</Divider>
+          <TherapyRecord booking={booking} />
+        </>
       )}
 
       <Divider titlePlacement="start">操作歷程</Divider>

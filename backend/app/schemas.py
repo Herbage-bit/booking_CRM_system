@@ -58,6 +58,13 @@ class ChangeStatus(BaseModel):
     reason: Reason = None
 
 
+class TherapyRecord(BaseModel):
+    """這次要補的內容，SP 會接在原本的紀錄後面。空白由 SP 擋（50902）；
+    限 2000 字是避免 SQL Server 把過長的參數靜默截斷，接上去後的總長度由 SP 檢查（50905）"""
+
+    therapy_record: str = Field(max_length=2000)
+
+
 # ---------- 客戶 ----------
 # 長度對應 client 表的欄位；格式與重複由 SP 檢查（50509 / 50510 等），這裡只擋超過欄位長度，
 # 避免 SQL Server 把過長的參數靜默截斷

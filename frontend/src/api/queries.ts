@@ -98,6 +98,8 @@ function useInvalidateBookings() {
       queryClient.invalidateQueries({ queryKey: ['booking-logs'] }),
       queryClient.invalidateQueries({ queryKey: ['purchases'] }),
       queryClient.invalidateQueries({ queryKey: ['client-bookings'] }),
+      // 完課後多一堂可以寫治療紀錄
+      queryClient.invalidateQueries({ queryKey: ['client-therapy-records'] }),
       queryClient.invalidateQueries({ queryKey: ['reports'] }),
     ])
 }
@@ -160,6 +162,33 @@ export function useChangeStatus(bookingId: number) {
         body,
       }),
     onSuccess: invalidate,
+  })
+}
+
+/** 寫治療紀錄：接在原本的紀錄後面，不覆蓋 */
+export function useAddTherapyRecord(bookingId: number) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (therapyRecord: string) =>
+      api<Booking>(`/bookings/${bookingId}/therapy-record`, {
+        method: 'POST',
+        body: { therapy_record: therapyRecord },
+      }),
+    // 只動到這筆預約的紀錄與操作歷程，日曆與報表不用重抓
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['booking', bookingId] }),
+        queryClient.invalidateQueries({ queryKey: ['booking-logs', bookingId] }),
+        queryClient.invalidateQueries({ queryKey: ['client-therapy-records'] }),
+      ]),
+  })
+}
+
+/** 客戶每一堂完課的治療紀錄（新的在前） */
+export function useClientTherapyRecords(clientId: number) {
+  return useQuery({
+    queryKey: ['client-therapy-records', clientId],
+    queryFn: () => api<Booking[]>(`/clients/${clientId}/therapy-records`),
   })
 }
 

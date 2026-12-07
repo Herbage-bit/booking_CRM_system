@@ -1,4 +1,4 @@
-"""客戶：搜尋、建檔、修改、購課、預約紀錄。讀取查 view，寫入呼叫 SP。"""
+"""客戶：搜尋、建檔、修改、購課、預約紀錄、治療紀錄。讀取查 view，寫入呼叫 SP。"""
 
 from typing import Annotated
 
@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from .. import db
 from ..deps import CurrentEmployee
 from ..schemas import ClientCreate, ClientUpdate, PurchaseCourse
-from .bookings import BOOKING_COLUMNS
+from .bookings import BOOKING_COLUMNS, DETAIL_COLUMNS
 from .purchases import PURCHASE_COLUMNS, get_purchase
 
 router = APIRouter(prefix="/clients", tags=["客戶"])
@@ -128,3 +128,15 @@ def list_client_bookings(client_id: int):
         [client_id],
     )
     return {"bookings": bookings, "client_cancels": client_cancels}
+
+
+@router.get("/{client_id}/therapy-records")
+def list_client_therapy_records(client_id: int):
+    """客戶的治療紀錄：每一堂完課（completed）一列，含 therapy_record（還沒寫的是 null），新的在前。
+    寫紀錄用 POST /bookings/{booking_id}/therapy-record。"""
+    _get_client(client_id)
+    return db.run(
+        f"SELECT {DETAIL_COLUMNS} FROM dbo.vw_booking_detail WHERE client_id = ? AND status = N'completed'"
+        " ORDER BY started_at DESC, booking_id DESC",
+        [client_id],
+    )

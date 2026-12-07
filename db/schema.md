@@ -246,6 +246,7 @@ stateDiagram-v2
 | `usp_add_client` | 新增客戶，`position_id` 固定為 3；檢查分院存在且未停業、電話與 email 不與同分院的客戶重複（email 選填，另檢查格式），`@client_id` 回傳新編號 | 已完成 |
 | `usp_purchase_course` | 購買療程，操作者記在 `purchased_operator`；檢查操作者在職、療程存在且未停售、客戶存在，`@purchased_id` 回傳新編號 | 已完成 |
 | `usp_refund` | 退費，寫入 `refund_at`、`refund_operator`、`refund_reason`；檢查操作者在職、購買紀錄存在且未退費、沒有 `booked` 的預約、還沒全數完課（鎖住購買紀錄後才檢查） | 已完成 |
+| `usp_save_therapy_record` | 寫治療紀錄（`booking.therapy_record`），附加在原本的紀錄後面、每段開頭標上時間與操作者；只限 `completed` 的預約（完課後仍可補寫），附加後不超過 2000 字；同時寫一筆 `booking_log`（`update`，`reason` = `寫治療紀錄`） | 已完成 |
 | `usp_update_client` | 修改客戶資料（姓名、電話、email、性別、生日、初診日），整筆覆蓋；不改 `position_id`、`line_id`、所屬分院（V011 拿掉 `@clinic_visit`）。檢查電話與 email 不與同分院的其他客戶重複（email 另檢查格式） | 已完成 |
 | `vw_client_details` | 客戶列表與搜尋，一位客戶一列，含所屬分院名稱與 `email`。不輸出 `line_id` 原始值，只輸出 `is_line_bound`（BIT，是否已綁定 LINE） | 已完成 |
 | `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`、`email`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |

@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from .. import db
 from ..deps import CurrentEmployee
 from ..errors import BusinessError
-from ..schemas import BookClient, ChangePurchase, ChangeStatus, CreateBooking, CreateBookingBatch, Reschedule
+from ..schemas import BookClient, ChangePurchase, ChangeStatus, CreateBooking, CreateBookingBatch, Reschedule, TherapyRecord
 
 router = APIRouter(prefix="/bookings", tags=["預約"])
 
@@ -19,10 +19,12 @@ BOOKING_COLUMNS = (
     " client_id, client_name, client_clinic_id, client_clinic_name, purchased_id, purchased_list_id, list_name, session_count,"
     " started_at, ended_at, created_at, booked_at, completed_at"
 )
+# 單筆查詢才帶治療紀錄（最多 2000 字），日曆列表不需要
+DETAIL_COLUMNS = BOOKING_COLUMNS + ", therapy_record"
 
 
 def _get_booking(booking_id: int) -> dict:
-    rows = db.run(f"SELECT {BOOKING_COLUMNS} FROM dbo.vw_booking_detail WHERE booking_id = ?", [booking_id])
+    rows = db.run(f"SELECT {DETAIL_COLUMNS} FROM dbo.vw_booking_detail WHERE booking_id = ?", [booking_id])
     if not rows:
         raise HTTPException(status_code=404, detail="預約不存在")
     return rows[0]
@@ -145,3 +147,14 @@ def change_status(booking_id: int, body: ChangeStatus, operator: CurrentEmployee
          "canceled_by": body.canceled_by, "reason": body.reason},
     )
     return {"booking": _get_booking(booking_id)}
+
+
+@router.post("/{booking_id}/therapy-record")
+def add_therapy_record(booking_id: int, body: TherapyRecord, operator: CurrentEmployee):
+    """寫治療紀錄：接在原本的紀錄後面（不覆蓋），每段開頭由 SP 標上 [時間 操作者]。
+    只限已完課（50904），完課後仍可補寫；空白 50902，接上去超過 2000 字 50905。"""
+    db.call_procedure(
+        "usp_save_therapy_record",
+        {"booking_id": booking_id, "therapy_record": body.therapy_record, "operator": operator},
+    )
+    return _get_booking(booking_id)

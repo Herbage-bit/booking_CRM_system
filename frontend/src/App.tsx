@@ -16,8 +16,10 @@ import dayjs from './lib/dayjs'
 import CalendarPage from './pages/CalendarPage'
 import ClientDetailPage from './pages/ClientDetailPage'
 import ClientsPage from './pages/ClientsPage'
+import ClientTherapyRecordsPage from './pages/ClientTherapyRecordsPage'
 import PurchasesPage from './pages/PurchasesPage'
 import ReportsPage from './pages/ReportsPage'
+import TherapyRecordsPage from './pages/TherapyRecordsPage'
 
 const { Header, Sider, Content } = Layout
 
@@ -63,6 +65,7 @@ export default function App() {
               children: [
                 { key: '/clients', label: '客戶列表' },
                 { key: '/purchases', label: '療程管理' },
+                { key: '/therapy-records', label: '治療紀錄' },
               ],
             },
             { key: '/reports', icon: <BarChartOutlined />, label: '報表' },
@@ -113,6 +116,8 @@ export default function App() {
             <Route path="/clients" element={<LargeUI><ClientsPage /></LargeUI>} />
             <Route path="/clients/:clientId" element={<LargeUI><ClientDetailPage /></LargeUI>} />
             <Route path="/purchases" element={<LargeUI><PurchasesPage /></LargeUI>} />
+            <Route path="/therapy-records" element={<LargeUI><TherapyRecordsPage /></LargeUI>} />
+            <Route path="/therapy-records/:clientId" element={<LargeUI><ClientTherapyRecordsPage /></LargeUI>} />
             <Route path="/reports" element={<LargeUI><ReportsPage /></LargeUI>} />
             <Route path="*" element={<Navigate to="/calendar" replace />} />
           </Routes>

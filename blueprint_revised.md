@@ -291,9 +291,9 @@ booking_log{
    3. usp_purchase_course: 購買課程，操作者記在 `purchased_operator`（檢查操作者在職、療程存在且未停售、客戶存在）✅ 已完成
    4. usp_refund: 退費，操作者記在 `refund_operator`（檢查操作者在職、購買紀錄存在且未退費、沒有 booked 的預約、還沒全數完課；部分完課可以退）✅ 已完成
    - 治療紀錄
-   1. usp_save_therapy_record: 寫入或修改治療紀錄（`booking.therapy_record`），只限 `completed` 的預約，完課後仍可修改；檢查操作者在職 ⬜ 待辦
-      - 目前沒有任何 SP 寫入 `therapy_record`，「報到 → 填寫治療紀錄 → 完課」的流程缺這一步
-      - 依規定要同時寫一筆 `booking_log`，但 `ck_booking_log_action` 沒有對應的動作，需新增 migration 加入 `record`。log 只記誰在何時修改，不存紀錄內容
+   1. usp_save_therapy_record: 寫治療紀錄（`booking.therapy_record`），用附加的方式：補寫或增減的內容接在原本的後面，每段開頭標上 `[時間 操作者]`；只限 `completed` 的預約（完課後仍可補寫），檢查操作者在職、內容不可空白、附加後不超過 2000 字 ✅ 已完成
+      - 同一個 transaction 寫一筆 `booking_log`，沿用 `update`（狀態不變，`reason` = `寫治療紀錄`），不需新增 migration。log 只記誰在何時寫的，紀錄內容只存在 `booking`
+      - 後端 `POST /bookings/{id}/therapy-record`；前端在預約詳情抽屜（完課的時段）顯示完整紀錄並補充
    - 登入
    1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`password_hash`、`position_id`、`clinic_id`，一次只回一列；bcrypt 比對在後端進行 ⬜ 待辦
       - 不以「開放讀取 `employee` + RLS」取代：登入時還不知道使用者是誰，RLS 沒有依據可以篩選；而且 `password_hash` 是欄位的問題，RLS 只能篩選資料列

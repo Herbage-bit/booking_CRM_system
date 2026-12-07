@@ -19,7 +19,7 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 50601–50699 | `usp_update_client` | 修改客戶資料 |
 | 50701–50799 | `usp_purchase_course` | 購買療程 |
 | 50801–50899 | `usp_refund` | 退費 |
-| 50901–50999 | （未分配） | |
+| 50901–50999 | `usp_save_therapy_record` | 寫治療紀錄 |
 
 代碼一經使用就不要改變意義；檢查拿掉後，該代碼保留不再重複使用。
 
@@ -208,9 +208,23 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 
 部分完課的購買可以退費（退剩下的堂數，退款金額另外計算）；全部堂數都完課就沒有可退的，擋下 50805。50805 放在 50804 之後：先擋掉 `booked`，`fn_get_used_session_count` 算出的就只剩完課堂數（`no_show` 不扣堂，所以有未到課的購買不算全數完成）。時段已過但還沒改成 `completed` 的 `booked` 也會被擋，要先處理狀態。`refund_at` 與 `refund_operator` 在同一個 UPDATE 寫入（`ck_client_purchased_refund_operator`）。`@refund_reason` 選填，空白存成 NULL。
 
+## `usp_save_therapy_record`（509xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 50901 | 操作者不存在或是已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 50902 | 治療紀錄不可空白 | `@therapy_record` 去掉前後空白後為空字串或 NULL | transaction 前 |
+| 50903 | 該筆預約不存在 | `@booking_id` 不存在 | transaction 內（`UPDLOCK`） |
+| 50904 | 需先完成課程才能寫治療紀錄 | 預約狀態不是 `completed` | transaction 內 |
+| 50905 | 治療紀錄最多 2000 字，這次最多還能寫 N 字 | 附加後（含原本的紀錄、分隔空行與開頭標記）超過 `therapy_record` 的 2000 字 | transaction 內 |
+
+檢查順序：50901 → 50902 → 50903 → 50904 → 50905
+
+一堂課一份紀錄，用附加的方式寫：第一次寫就是這一段，之後補寫或增減的內容空一行接在原本的後面，不覆蓋。每一段開頭標上 `[yyyy-mm-dd hh:mi 操作者姓名]`。讀取預約時加 `UPDLOCK`，兩個人同時補寫會排隊，後寫的接在先寫的後面，不會互相蓋掉。附加後的長度用 `NVARCHAR(MAX)` 計算，超過 2000 字擋下 50905，而不是被截斷；訊息裡的 N 是扣掉原本紀錄與開頭標記後這次還能寫的字數（最少 0）。完課後仍可補寫。依規定同一個 transaction 寫一筆 `booking_log`：`action` = `update`、狀態不變（`completed` → `completed`）、`reason` = `寫治療紀錄`，快照照抄預約目前的值；紀錄內容只存在 `booking.therapy_record`，log 只記誰在何時寫的。
+
 ## 操作紀錄（booking_log）
 
-每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間，以及操作完成後的快照 `purchased_id`、`employee_id`、`clinic_id`、`started_at`、`ended_at`）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）已實作；之後新增的 SP 也要比照辦理。
+每支寫入 `booking` 的 SP 都要帶 `@operator`，並在同一個 transaction 內寫一筆 `booking_log`（`action`、操作前後狀態、操作者、時間，以及操作完成後的快照 `purchased_id`、`employee_id`、`clinic_id`、`started_at`、`ended_at`）。目前 `usp_create_booking`（create）、`usp_booking_client`（book）、`usp_reschedule_booking` 與 `usp_change_booking_purchase`（update）、`usp_change_status`（cancel / complete / no_show，客戶取消時另寫一筆新時段的 create）、`usp_save_therapy_record`（update，`reason` = `寫治療紀錄`）已實作；之後新增的 SP 也要比照辦理。
 
 `update` 不改變狀態（`from_status` = `to_status`），而 `booking` 只保留新值，所以新值記在這筆 log 的快照欄位，舊值就是同一預約前一筆 log 的快照（查 `vw_booking_log_detail` 後由前端比較相鄰兩筆），不再寫進 `note`。使用者輸入的原因用選填參數 `@reason` 記在 `reason`；`note` 只放系統產生的說明。
 

@@ -11,9 +11,9 @@ from fastapi.responses import JSONResponse
 _SQL_SERVER_ERROR = re.compile(r"\[SQL Server\](?P<message>.*?) \((?P<code>\d+)\)", re.S)
 
 # 操作者不存在或已離職（各 SP 的第一個檢查）
-FORBIDDEN_CODES = {50001, 50108, 50201, 50301, 50401, 50701, 50801}
+FORBIDDEN_CODES = {50001, 50108, 50201, 50301, 50401, 50701, 50801, 50901}
 # 網址上的資源不存在（預約、客戶、購買紀錄）
-NOT_FOUND_CODES = {50101, 50206, 50302, 50607, 50703, 50802}
+NOT_FOUND_CODES = {50101, 50206, 50302, 50607, 50703, 50802, 50903}
 
 
 class BusinessError(Exception):

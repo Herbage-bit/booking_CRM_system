@@ -3,7 +3,7 @@
  * 點預約紀錄開右側抽屜，和日曆共用同一個 BookingDrawer，可直接完課、取消等。
  */
 
-import { ArrowLeftOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, EditOutlined, FileTextOutlined, PlusOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -63,9 +63,14 @@ function ClientDetail({ client: c }: { client: Client }) {
           </Space>
         }
         extra={
-          <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>
-            編輯
-          </Button>
+          <Space>
+            <Button icon={<FileTextOutlined />} onClick={() => navigate(`/therapy-records/${c.client_id}`)}>
+              治療紀錄
+            </Button>
+            <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>
+              編輯
+            </Button>
+          </Space>
         }
       >
         <Descriptions column={{ xs: 1, md: 3 }}>

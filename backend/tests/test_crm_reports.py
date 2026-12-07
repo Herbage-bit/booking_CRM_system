@@ -231,3 +231,23 @@ def test_rebuy_rate(client):
 def test_rebuy_rate_for_one_employee_has_no_list(client):
     data = client.get("/api/reports/rebuy-rate", params={"before": datetime.now().isoformat(), "employee_id": 2}).json()
     assert "by_employee" not in data
+
+
+# ---------- 治療紀錄 ----------
+
+
+def test_client_therapy_records_are_completed_newest_first(client):
+    for c in client.get("/api/clients", params={"limit": 100}).json():
+        rows = client.get(f"/api/clients/{c['client_id']}/therapy-records").json()
+        if rows:
+            break
+    else:
+        raise AssertionError("沒有任何客戶有完課的預約")
+    assert all(r["status"] == "completed" and r["client_id"] == c["client_id"] for r in rows)
+    assert all("therapy_record" in r for r in rows)
+    starts = [r["started_at"] for r in rows]
+    assert starts == sorted(starts, reverse=True)
+
+
+def test_client_therapy_records_missing_client(client):
+    assert client.get("/api/clients/999999999/therapy-records").status_code == 404
