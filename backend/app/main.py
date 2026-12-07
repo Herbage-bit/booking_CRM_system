@@ -1,14 +1,16 @@
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException  # 也涵蓋路由不存在的 404
 
-from . import db
+from . import auth, db
 from .config import settings
+from .deps import get_operator
 from .errors import BusinessError, business_error_handler
+from .routers import auth as auth_router
 from .routers import bookings, clients, masters, purchases, reports
 
 logging.basicConfig(level=logging.INFO)
@@ -32,6 +34,12 @@ async def database_error_handler(_: Request, __: db.DatabaseError) -> JSONRespon
     return JSONResponse(status_code=500, content={"code": 500, "message": "資料庫發生錯誤，請稍後再試"})
 
 
+@app.exception_handler(auth.AuthConfigError)
+async def auth_config_error_handler(_: Request, exc: auth.AuthConfigError) -> JSONResponse:
+    logging.getLogger(__name__).error("登入設定有誤：%s", exc)
+    return JSONResponse(status_code=500, content={"code": 500, "message": "伺服器的登入設定有誤，請聯絡管理員"})
+
+
 @app.exception_handler(HTTPException)
 async def http_error_handler(_: Request, exc: HTTPException) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"code": exc.status_code, "message": str(exc.detail)})
@@ -52,8 +60,10 @@ def health():
     return {"status": "ok", "auth_mode": settings.auth_mode}
 
 
-app.include_router(masters.router, prefix="/api")
-app.include_router(bookings.router, prefix="/api")
-app.include_router(clients.router, prefix="/api")
-app.include_router(purchases.router, prefix="/api")
-app.include_router(reports.router, prefix="/api")
+# /auth/login 與 /health 不需要登入；其他 API（包括讀取）一律要登入，沒有 token 或已離職回 401。
+# 各 API 另外以 CurrentOperator 取得操作者（分院隔離、傳給 SP 的 @operator）；
+# FastAPI 在同一個 request 內只執行一次同一個 dependency，所以只查一次員工資料
+app.include_router(auth_router.router, prefix="/api")
+_login_required = [Depends(get_operator)]
+for _router in (masters.router, bookings.router, clients.router, purchases.router, reports.router):
+    app.include_router(_router, prefix="/api", dependencies=_login_required)

@@ -1,6 +1,7 @@
 /** 呼叫後端 API。錯誤一律轉成 ApiError，message 是後端給的中文訊息，可以直接顯示。 */
 
-const OPERATOR_KEY = 'crm.operatorId'
+// 登入取得的 token（JWT）。存在 localStorage：重新整理、開新分頁都還是登入狀態，到期（約 8 小時）後要重新登入
+const TOKEN_KEY = 'crm.token'
 
 export class ApiError extends Error {
   readonly status: number
@@ -13,13 +14,25 @@ export class ApiError extends Error {
   }
 }
 
-export function getStoredOperatorId(): number | null {
-  const value = localStorage.getItem(OPERATOR_KEY)
-  return value ? Number(value) : null
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
 }
 
-export function storeOperatorId(id: number): void {
-  localStorage.setItem(OPERATOR_KEY, String(id))
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token)
+}
+
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+// token 失效（過期、員工離職）時通知登入狀態，回到登入頁
+type UnauthorizedListener = (message: string) => void
+const unauthorizedListeners = new Set<UnauthorizedListener>()
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener)
+  return () => unauthorizedListeners.delete(listener)
 }
 
 type QueryValue = string | number | boolean | null | undefined | (string | number)[]
@@ -43,9 +56,8 @@ function buildUrl(path: string, query?: Record<string, QueryValue>): string {
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {}
-  // 開發模式：目前操作者（登入功能完成後改成 JWT）
-  const operatorId = getStoredOperatorId()
-  if (operatorId !== null) headers['X-Dev-Employee-Id'] = String(operatorId)
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
   let response: Response
@@ -68,6 +80,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       message = data.message ?? message
     } catch {
       // 回應不是 JSON（例如代理找不到後端），用預設訊息
+    }
+    // 登入本身的 401 是「帳號或密碼錯誤」，由登入頁顯示；其他 401 代表 token 失效
+    if (response.status === 401 && path !== '/auth/login') {
+      clearToken()
+      unauthorizedListeners.forEach((listener) => listener(message))
     }
     throw new ApiError(response.status, code, message)
   }

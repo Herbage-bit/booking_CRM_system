@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import 'react-big-calendar/lib/css/react-big-calendar.css'
 import App from './App.tsx'
-import { AppSettingsProvider } from './context/AppSettings.tsx'
+import { AuthProvider } from './context/Auth.tsx'
 import './index.css'
 import './lib/dayjs'
 
@@ -43,11 +43,11 @@ createRoot(document.getElementById('root')!).render(
     <ConfigProvider locale={zhTW} theme={theme}>
       <AntApp>
         <QueryClientProvider client={queryClient}>
-          <AppSettingsProvider>
+          <AuthProvider>
             <BrowserRouter>
               <App />
             </BrowserRouter>
-          </AppSettingsProvider>
+          </AuthProvider>
         </QueryClientProvider>
       </AntApp>
     </ConfigProvider>

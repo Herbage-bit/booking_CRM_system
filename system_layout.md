@@ -96,22 +96,32 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 - 所有錯誤回應的格式都是 `{ "code", "message" }`，包括 401、404、422。
 - 時間一律是**本地時間、不帶時區**（`2026-12-04T09:00:00`），秒數捨去；帶時區的時間回 422，避免前端送 UTC 造成 8 小時誤差。
 
-### 4-3. 目前操作者（開發模式）
+### 4-3. 登入與目前操作者
 
-SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
-
-- `.env` 設 `AUTH_MODE=dev` 時，後端從 header `X-Dev-Employee-Id` 讀操作者；前端右上角有「目前操作者」下拉選單（Admin、各治療師）。
-- 所有 API 都透過 `deps.get_current_employee()` 取得操作者。階段 3 只要把這個函式換成驗證 JWT，router 不用改。
-- `AUTH_MODE` 不是 `dev` 時，這個 header 一律無效。
+- `POST /auth/login`：後端以 `usp_get_employee_login` 取得 hash，用 bcrypt 比對（`app/auth.py`），成功就發 JWT（HS256，內含 `employee_id`、`username`、`position_id`、`clinic_id`，有效 `JWT_EXPIRE_HOURS` 小時，預設 8）。帳號不存在、已離職、密碼錯誤都回 401「帳號或密碼錯誤」；帳號不存在時也用假 hash 跑一次 bcrypt，回應時間一致。
+- 金鑰 `JWT_SECRET` 放 `.env`（至少 32 字元，不進 git；上 AWS 放 SSM Parameter Store）。沒設定時登入回 500，不會用預設值簽 token。
+- 除了 `/auth/login`、`/health`，所有 API（包括讀取）都要登入（`main.py` 對資料類 router 加上 `get_operator`），沒有 token、員工不存在或已離職回 401。各 API 以 `CurrentOperator`（`employee_id`、`position_id`、`clinic_id`）取得操作者：分院隔離用，寫入時把 `employee_id` 傳給 SP 的 `@operator`。
+- `deps.get_operator()`：每個 request 以 token 的 `sub`（或 dev header）查一次 `vw_employee_details`，**不使用 token 裡的 `position_id`、`clinic_id`**。token 最多有效 8 小時，期間員工可能轉調分院、改職位或登記離職；信任 token 會讓轉出的員工繼續看到原分院的資料，而每次查詢只是一次主鍵查詢。同一個 request 內 FastAPI 只執行一次（router 與 API 共用）。
+- **分院資料隔離**（`deps.Operator`）：管理員（`position_id = 1`）看全部分院；其他人只能讀寫自己分院的資料，不相信前端傳的 `clinic_id`。
+  - 列表與報表（`/clients`、`/bookings`、`/purchases`、`/employees`、`/reports/*`）：沒帶 `clinic_id` 就是自己的分院，帶別的分院回 403「不能查詢或操作其他分院的資料」（`Operator.clinic_filter`）。`/clinics`、`/therapies` 是全公司共用的清單，不隔離。
+  - 以 id 取單筆（`/clients/{id}` 與其下的 purchases / bookings / therapy-records、`/bookings/{id}`、`/bookings/{id}/logs`）：不是自己分院的回 404，回應與不存在完全相同，不洩漏是否存在。客戶依 `clinic_visit`、預約依時段所在的 `booking.clinic_id`、購買紀錄依客戶的 `clinic_visit` 判斷。
+  - 寫入：SP 不檢查操作者的分院，由後端在呼叫 SP 前擋。對既有資料的寫入（改客戶、購課、退費、約課、改期、換療程、改狀態、寫治療紀錄）非管理員先查一次，不存在或其他分院一律 404；管理員不先查，不存在時仍由 SP 回原本的錯誤代碼（例如 50101）。建立客戶的 `clinic_visit`、開時段（含批次，整批擋）與改期的治療師必須是自己的分院，否則 403。已由 SP 擋下、不另外檢查的：約課的客戶要屬於時段的分院（50111）、購買紀錄要屬於該客戶（50105、50306）、已預約的時段只能改派給客戶所屬分院的治療師（50212）。
+  - 續課率的 `clinic_id` 以客戶的所屬分院篩選（`fn_rebuy_rate` 第 4 個參數），`overall` 與 `by_employee` 都套用。
+- `deps.get_current_employee()`：先讀 `Authorization: Bearer`；`AUTH_MODE=dev` 時，沒帶 token 的請求另外接受 header `X-Dev-Employee-Id`（給 pytest 與 curl；前端一律走登入）。正式環境不可設為 dev。
+- 已離職：token 到期前仍有效，但寫入時各 SP 會檢查操作者在職；`GET /auth/me` 也依在職判斷，前端重新整理時就會回到登入頁。
+- 前端：token 存 `localStorage`（`crm.token`），每個請求帶 `Authorization`；任何 API 回 401 就清掉 token、回到登入頁並顯示原因。沒登入時任何網址都顯示登入頁，登入後停留在原本的網址。
+- seed 員工的開發用密碼寫在 `db/seed/seed_mock_data.sql` 開頭（只存 bcrypt hash）。
 
 ### 4-4. API 清單
 
-全部以 `/api` 開頭。已完成的標 ✅。另有 `GET /health`（檢查資料庫連線）。
+全部以 `/api` 開頭。已完成的標 ✅。另有 `GET /health`（檢查資料庫連線，不需登入）。除了 `/auth/login`、`/health`，都要登入，並依操作者的分院隔離資料（4-3）。
 
 | Method | 路徑 | 對應 DB 物件 | 說明 |
 |---|---|---|---|
+| POST | `/auth/login` | `usp_get_employee_login` | 帳號密碼登入，回傳 `access_token` 與員工資料；失敗一律 401「帳號或密碼錯誤」 | ✅
+| GET | `/auth/me` | `vw_employee_details` | 目前登入的員工（含職位、分院名稱）；已離職回 401 | ✅
 | GET | `/clinics` | `vw_clinic_details` | `?active=true` 只列營業中 | ✅
-| GET | `/employees` | `vw_employee_details` | `?clinic_id`、`?active=true` | ✅
+| GET | `/employees` | `vw_employee_details` | `?clinic_id`、`?active=true`；非管理員只列自己分院 | ✅
 | GET | `/therapies` | `vw_therapy_list_details` | `?active=true` 只列販售中 | ✅
 | GET | `/bookings` | `vw_booking_detail` | `?from&to`（必填，前含後不含）、`clinic_id`、`employee_id`、`status`、`client_id` | ✅
 | POST | `/bookings` | `usp_create_booking` | 開設時段 | ✅
@@ -135,7 +145,7 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 | POST | `/purchases/{id}/refund` | `usp_refund` | 退費（`refund_reason` 選填，最多 100 字）；一律全額退；還有已預約 50804、有任何完課 50805；回傳更新後的購買紀錄 | ✅
 | GET | `/reports/performance` | `vw_employee_performance_detail` | `?from&to`（必填，前含後不含，最多 366 天）、`clinic_id`、`employee_id`、`group_by=employee\|clinic\|therapy\|day`；回傳每組堂數、營收、抽成與合計。分組欄位只從後端的白名單組 SQL | ✅
 | GET | `/reports/revenue` | `vw_revenue_detail` | 分院營收（實收）：`?from&to`（必填，前含後不含，最多 366 天）、`clinic_id`、`group_by=clinic\|therapy\|month`；回傳每組銷售額、退費（負數）、淨營收、購買與退費筆數與合計。分組欄位只從白名單組 SQL | ✅
-| GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id&clinic_id`；不帶 employee_id 時另外回傳 `by_employee`（每位治療師，`CROSS APPLY fn_rebuy_rate`；`clinic_id` 篩治療師目前的分院） | ✅
+| GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id&clinic_id`；`clinic_id` 只算這間分院的客戶；不帶 employee_id 時另外回傳 `by_employee`（每位治療師，`CROSS APPLY fn_rebuy_rate`；`clinic_id` 另外篩治療師目前的分院） | ✅
 
 ---
 
@@ -143,7 +153,7 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 
 ### 5-1. 版面
 
-左側選單：日曆、客戶、報表。右上角：分院切換、目前操作者（開發模式）。
+左側選單：日曆、客戶、報表。右上角：分院切換（只有管理員能切換，其他員工固定自己的分院）、登入者姓名（分院・職位）、登出。沒登入時顯示登入頁（帳號、密碼）。
 
 ### 5-2. 日曆（主畫面）
 
@@ -193,7 +203,7 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 
 - 業績：期間（預設本月，快速選本月 / 上月 / 近 30 天 / 今年，最多 366 天）、分院、治療師（含已離職）篩選；依治療師 / 分院 / 療程 / 日期分組。上方三個數字是合計（抽成、營收、堂數）；長條圖一次只畫一個指標（可切換，單一 y 軸），依日期分組時補上沒有完課的日子；下方表格列出每組數字與抽成占比。
 - 分院營收：期間（預設本月，快速選本月 / 上月 / 近 3 個月 / 今年，最多 366 天）、分院篩選；依分院 / 療程 / 月份分組。上方三個數字是淨營收、銷售額（筆數）、退費（筆數）；長條圖一次只畫一個指標（淨營收、銷售額、退費，退費畫成正的金額），依月份分組時補上沒有異動的月份；下方表格列出每組購買筆數、銷售額、退費筆數、退費、淨營收。
-- 續課率：截止日（當天也算）、療程、分院（只決定列出哪些治療師）篩選。上方是整體續課率、續課客戶數、有效購買的客戶數；橫條圖是各治療師的續課率（沒有客戶的治療師只出現在表格），0% 留 2px 短條標出「是 0，不是沒資料」。
+- 續課率：截止日（當天也算）、療程、分院（只算這間分院的客戶，並只列這間分院的治療師）篩選。上方是整體續課率、續課客戶數、有效購買的客戶數；橫條圖是各治療師的續課率（沒有客戶的治療師只出現在表格），0% 留 2px 短條標出「是 0，不是沒資料」。
 - 圖表：單一系列用藍色 `#257de0`，格線與軸線用淺灰；軸與數字標籤 14px；文字不用系列色；滑鼠移上去顯示數字。
 
 ---
@@ -212,6 +222,8 @@ SP 都需要 `@operator`，但登入要到階段 3 才做。先這樣處理：
 | 6 | 報表：業績、續課率 | ✅ |
 | 7 | 收尾：pytest、完整流程驗證、重灌 seed、更新文件 | 日曆部分 ✅ |
 | 8 | CI：GitHub Actions 在 PR 與 main 上跑前端檢查、從空資料庫建 schema + seed + pytest | ✅ |
+| 9 | 登入：`POST /auth/login`、`GET /auth/me`、JWT、所有 API 要登入、登入頁、登出；取代開發模式的操作者切換 | ✅ |
+| 10 | 分院資料隔離：後端依登入者的分院篩選與擋寫入，不相信前端傳的 `clinic_id`；管理員看全部分院 | ✅ |
 
 ### 本機啟動
 
@@ -253,8 +265,8 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 - **批次開時段**：沒有對應的 SP，由後端逐筆呼叫 `usp_create_booking`，部分成功時回報哪些失敗；不包成同一個 transaction。
 - **前端打包大小**：`vite build` 會警告主程式超過 500 kB（主要是 Ant Design）。之後頁面變多時，用 `React.lazy` 依路由拆分。
 - **測試套件警告**：Starlette 提示 TestClient 之後要改用 `httpx2`，目前不影響測試結果。
-- **分院資料隔離**：各分院只看得到自己的客戶（V011）。目前是開發模式，依畫面上選的分院篩選；登入完成後，後端要依操作者的 `employee.clinic_id` 篩選、不能相信前端傳的 `clinic_id`，管理員（`position_id = 1`）可看全部分院。
-- **登入**：階段 3 補 `usp_get_employee_login` 與 JWT 後，移除開發模式的操作者切換（`AUTH_MODE=dev` 以外不生效）。
+- **分院資料隔離**：已處理（4-3）。後端依操作者的分院（每次查 DB，不用 token 裡的值）篩選列表與報表、擋其他分院的單筆讀取（404）與寫入（403 / 404），管理員看全部分院。仍要注意：(1) SP 本身不檢查操作者的分院，之後新增的 API 都要用 `CurrentOperator` 自己擋；(2) 預約的操作歷程依時段**目前**的分院判斷，管理員把空時段改派到別的分院後，新分院看得到這個時段之前的歷程（可能有原分院客戶取消的紀錄）；(3) 檢查與 SP 不在同一個 transaction，但客戶的分院不能改、時段只有改期會換分院（也會檢查），所以不會被繞過。
+- **登入**：已完成（4-3）。還沒做：登入失敗次數限制（防暴力猜密碼，可在後端或 AWS WAF 做）、修改密碼的 API 與畫面（`usp_set_employee_password` 已有）。token 存 `localStorage`，若頁面有 XSS 會被讀走；React 預設會跳脫輸出，不要使用 `dangerouslySetInnerHTML`。
 
 ---
 
@@ -286,3 +298,10 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-07 | 新增治療紀錄頁（客戶 → 治療紀錄，`/therapy-records`）：搜尋客戶後進該客戶的治療紀錄頁，列出每一堂完課與完整紀錄，可篩未填寫，並直接寫或補充（`TherapyRecord` 加 `collapsible`，輸入框按了才打開）；客戶頁右上角加「治療紀錄」按鈕。後端：`GET /clients/{id}/therapy-records`。完課與寫紀錄後讓這個查詢失效。pytest 新增 2 個（共 58 個）。瀏覽器實測搜尋、進入、對未填寫的一堂寫紀錄 |
 | 2026-12-07 | 退費改為一律全額退：`usp_refund` 的 50805 從「全部堂數都完課」改成「有任何完課」（只有一堂都還沒上過的購買能退），前端已用過堂數就停用退費按鈕，對話框顯示退還金額。新增分院營收（報表 → 分院營收）：`vw_revenue_detail`（購買記售價、退費記負的售價，`UNION ALL`）、`GET /reports/revenue`（依分院 / 療程 / 月份分組，白名單組 SQL）。pytest 改 1 個、新增 3 個（共 61 個）。瀏覽器實測分院與月份分組（數字與 SQL 直接加總相同）、退費按鈕停用與對話框 |
 | 2026-12-07 | mock data 加多過去的紀錄（`seed_mock_data.sql`）：新增客戶 32–49（每間營業中分院 6 位，只有過去約 5 個月的紀錄，各買 3–4 次），每間分院今天之前的時段多 60 筆以上（台北 / 台中 / 台南共約 106 / 135 / 105 筆，含完課、未到課、客戶取消、治療師取消）。客戶 31（客戶 1 在另一間分院）改在第 1 節先建檔，編號不變。退費改成符合新規則：第一堂客戶取消、隔天全額退，共 8 筆、每間分院至少 2 筆（原本客戶 13、22 是上完 2 堂才退）。重灌後 pytest 61 個通過 |
+| 2026-12-07 | 新增 `usp_add_employee`（DB）：只限在職的管理員操作（`@operator`）；密碼由後端 bcrypt 雜湊後傳入 `@password_hash`，SP 只檢查格式（擋誤傳明碼）；`position_id` 只能是 1 / 2；email 必填並檢查格式；`username`、`email` 全系統不重複，各自在唯一索引上加 `UPDLOCK, HOLDLOCK`（順序 username → email）；電話選填、不檢查重複。錯誤代碼 51001–51015；`errors.py` 補上 51001 為 403。新增 `vw_position_details`（職位下拉選單）。後端 API 與前端尚未接上 |
+| 2026-12-07 | 新增 `usp_update_employee`（DB）：修改員工資料、轉調分院、登記離職日，整筆覆蓋，只限在職的管理員。已離職的員工也可以改；分院停業只在轉院時檢查；email 全系統不重複；離職日（含）之後還有已預約的時段就擋下，`booking` 加範圍鎖避免與 `usp_booking_client` 同時執行時漏擋。錯誤代碼 51101–51115；`errors.py` 補上 51101 為 403、51112 為 404。後端 API 與前端尚未接上 |
+| 2026-12-07 | `usp_reschedule_booking`：50204、50205 的治療師檢查移進 transaction，先 `UPDLOCK` 鎖新治療師（在鎖時段之前）再讀離職日與分院。修正與 `usp_update_employee` 同時執行時，已預約的時段可能被改派給剛登記離職的治療師（兩個連線實測：修正前改派成功，修正後拿到 50205）。鎖的順序規則加上 `employee` 排在最前面（`CLAUDE.md`、`schema.md`）。錯誤代碼意義不變 |
+| 2026-12-07 | 新增 `usp_set_employee_password`（DB）：管理員重設任何員工的密碼，或員工修改自己的；只傳入 bcrypt hash，SP 只檢查格式。員工改自己的密碼時，舊密碼由後端比對。錯誤代碼 51201–51203；`errors.py` 補上 51201 為 403、51203 為 404。後端 API 與前端尚未接上；seed 員工的佔位密碼之後以這支 SP 設定 |
+| 2026-12-07 | 新增 `usp_get_employee_login`（DB）：依 `username` 回傳在職員工的登入資料（含 `password_hash`），以結果集回傳 1 列或 0 列（後端用 `db.run` 讀）；帳號不存在、已離職都回 0 列、不丟錯誤，沒有錯誤代碼。bcrypt 比對、JWT 與登入頁尚未做 |
+| 2026-12-07 | 登入（取代開發模式的操作者切換）。後端：`POST /auth/login`（`usp_get_employee_login` + bcrypt 比對，失敗一律 401「帳號或密碼錯誤」，帳號不存在也跑一次假 bcrypt）、`GET /auth/me`；JWT（HS256，`JWT_SECRET`、`JWT_EXPIRE_HOURS`，新增套件 `bcrypt`、`PyJWT`）；`deps.py` 改讀 `Authorization: Bearer`，dev header 只在沒帶 token 時才接受；**資料類 API 全部要登入**（原本讀取不需要操作者，沒登入也讀得到）。seed 員工改用開發用密碼的 bcrypt hash（密碼寫在 seed 開頭），本機以 `usp_set_employee_password` 套用。前端：登入頁、`AuthProvider`（token 存 localStorage，任何 401 回登入頁並顯示原因）、右上角改成登入者與登出，非管理員的分院固定。pytest 新增 17 個（共 78 個；改 3 個 401 測試用 `anon_client`）。瀏覽器實測密碼錯誤、治療師與管理員登入、token 失效回登入頁、重新整理保持登入、登出 |
+| 2026-12-07 | 分院資料隔離（步驟 10）。後端：`deps.get_operator` / `CurrentOperator`（每個 request 查 `vw_employee_details` 取得職位與分院，不用 token 裡可能過時的值；不存在或已離職回 401），`main.py` 的登入檢查改用它；`_employee_profile` 移到 `deps.employee_profile` 與 `/auth/me` 共用。各 router：列表與報表非管理員一律用自己的分院、帶別的分院 403；單筆讀取其他分院回 404（與不存在相同）；寫入前擋其他分院的客戶、時段、購買紀錄（404）與其他分院的治療師、新客戶分院（403），管理員維持原本的 SP 錯誤代碼。`GET /clients/{id}/purchases` 客戶不存在時改回 404（原本回空陣列）。DB：`fn_rebuy_rate` 新增第 4 個參數 `@clinic_id`（客戶的所屬分院），續課率的 `clinic_id` 也套用到 `overall`。前端：報表頁的分院篩選非管理員固定為自己的分院（停用）。pytest 新增 `test_clinic_isolation.py` 31 個（共 109 個）：以 Amy（台中）登入讀寫台北的資料被擋或被過濾、token 的分院過時仍以 DB 為準、管理員不受影響 |

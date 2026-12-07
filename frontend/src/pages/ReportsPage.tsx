@@ -10,6 +10,8 @@ import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, 
 import { POSITION_THERAPIST, useClinics, useEmployees, usePerformance, useRebuyRate, useRevenue, useTherapies } from '../api/queries'
 import type { PerformanceGroup, PerformanceRow, RebuyReport, RevenueGroup, RevenueRow } from '../api/types'
 import dayjs, { toApi } from '../lib/dayjs'
+import { useCurrentUser } from '../context/Auth'
+import { useAppSettings } from '../context/AppSettings'
 import { formatMoney } from '../lib/labels'
 
 // 圖表顏色：單一系列用一個藍色；格線、軸線退到背景
@@ -32,6 +34,14 @@ export default function ReportsPage() {
       />
     </Card>
   )
+}
+
+/** 報表的分院篩選：管理員可選全部或任一分院；其他員工固定是自己的分院（後端也只給自己分院的數字，傳別的分院回 403） */
+function useReportClinic() {
+  const { canSwitchClinic } = useAppSettings()
+  const user = useCurrentUser()
+  const [selected, setSelected] = useState<number>()
+  return { clinicId: canSwitchClinic ? selected : user.clinic_id, setClinicId: setSelected, clinicLocked: !canSwitchClinic }
 }
 
 /** 分院、治療師篩選共用：治療師含已離職（查過去的業績要看得到） */
@@ -64,7 +74,7 @@ const GROUP_LABEL: Record<PerformanceGroup, string> = {
 
 function PerformanceTab() {
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [dayjs().startOf('month'), dayjs()])
-  const [clinicId, setClinicId] = useState<number>()
+  const { clinicId, setClinicId, clinicLocked } = useReportClinic()
   const [employeeId, setEmployeeId] = useState<number>()
   const [groupBy, setGroupBy] = useState<PerformanceGroup>('employee')
   const [metric, setMetric] = useState<Metric>('commission')
@@ -115,6 +125,7 @@ function PerformanceTab() {
           allowClear
           placeholder="全部分院"
           style={{ width: 130 }}
+          disabled={clinicLocked}
           value={clinicId}
           onChange={(v) => {
             setClinicId(v)
@@ -255,7 +266,7 @@ const monthLabel = (v: string) => v.replace('-', '/')
 
 function RevenueTab() {
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [dayjs().startOf('month'), dayjs()])
-  const [clinicId, setClinicId] = useState<number>()
+  const { clinicId, setClinicId, clinicLocked } = useReportClinic()
   const [groupBy, setGroupBy] = useState<RevenueGroup>('clinic')
   const [metric, setMetric] = useState<RevenueMetric>('net')
   const { clinicOptions } = useFilterOptions(clinicId)
@@ -313,6 +324,7 @@ function RevenueTab() {
           allowClear
           placeholder="全部分院"
           style={{ width: 130 }}
+          disabled={clinicLocked}
           value={clinicId}
           onChange={setClinicId}
           options={clinicOptions}
@@ -418,7 +430,7 @@ const formatRate = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)}%
 
 function RebuyTab() {
   const [asOf, setAsOf] = useState<Dayjs>(() => dayjs())
-  const [clinicId, setClinicId] = useState<number>()
+  const { clinicId, setClinicId, clinicLocked } = useReportClinic()
   const [therapyId, setTherapyId] = useState<number>()
   const { clinicOptions } = useFilterOptions(clinicId)
   const therapies = useTherapies()
@@ -453,6 +465,7 @@ function RebuyTab() {
           allowClear
           placeholder="全部分院的治療師"
           style={{ width: 170 }}
+          disabled={clinicLocked}
           value={clinicId}
           onChange={setClinicId}
           options={clinicOptions}

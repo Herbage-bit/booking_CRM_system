@@ -26,6 +26,7 @@ AS
 		@old_ended_at DATETIME2(0),
 		@purchased_id BIGINT,
 		@clinic_id INT,
+		@new_resigned_on DATE,
 		@client_id INT,
 		@client_lock INT,
 		@client_clinic INT;
@@ -51,26 +52,24 @@ AS
 		THROW 50203, N'不可改到過去的時段', 1;
 	END;
 
-	--- 治療師檢查（與 usp_create_booking 相同：登記了離職日就不能再排新時段）---
-	IF NOT EXISTS (
-		SELECT 1 FROM dbo.employee WHERE employee_id = @employee_id
-	)
-	BEGIN
-		THROW 50204, N'治療師不存在', 1;
-	END;
-
-	IF EXISTS (
-		SELECT 1 FROM dbo.employee WHERE employee_id = @employee_id AND resigned_on IS NOT NULL
-	)
-	BEGIN
-		THROW 50205, N'治療師已離職', 1;
-	END;
-
-	-- 時段的分院跟著新的治療師（治療師不跨分院），與 usp_create_booking 相同取治療師目前所屬的分院
-	SELECT @clinic_id = clinic_id FROM dbo.employee WHERE employee_id = @employee_id;
-
 	BEGIN TRY
 		BEGIN TRAN;
+
+		--- 治療師檢查（鎖新的治療師；與 usp_create_booking 相同：登記了離職日就不能再排新時段）---
+		-- 放在 transaction 內、加 UPDLOCK，而且要在鎖時段之前：
+		--   usp_update_employee 登記離職、轉院時也是先 UPDLOCK 鎖員工，這裡會等它 COMMIT 後才讀，
+		--   讀到的是新的離職日與分院。在 transaction 前讀（不鎖）的話，會讀到舊值，
+		--   把已預約的時段改派給剛登記離職的治療師。
+		-- 鎖的順序：employee → booking → client，與 usp_update_employee（employee → booking）相同，不會 deadlock。
+		-- 時段的分院跟著新的治療師（治療師不跨分院），與 usp_create_booking 相同取治療師目前所屬的分院
+		SELECT
+			@clinic_id = clinic_id,
+			@new_resigned_on = resigned_on
+		FROM dbo.employee WITH (UPDLOCK)
+		WHERE employee_id = @employee_id;
+
+		IF @clinic_id IS NULL THROW 50204, N'治療師不存在', 1;
+		IF @new_resigned_on IS NOT NULL THROW 50205, N'治療師已離職', 1;
 
 		--- 原時段檢查（鎖時段）---
 		SELECT

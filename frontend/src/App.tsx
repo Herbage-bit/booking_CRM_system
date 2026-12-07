@@ -1,22 +1,25 @@
 import {
   BarChartOutlined,
   CalendarOutlined,
+  LogoutOutlined,
   MedicineBoxOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   TeamOutlined,
+  UserOutlined,
 } from '@ant-design/icons'
-import { Button, Layout, Menu, Select, Space, Tag, Tooltip, Typography } from 'antd'
+import { Button, Layout, Menu, Select, Space, Spin, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { useClinics, useEmployees } from './api/queries'
+import { useClinics } from './api/queries'
 import LargeUI from './components/LargeUI'
-import { useAppSettings } from './context/AppSettings'
-import dayjs from './lib/dayjs'
+import { useAuth, useCurrentUser } from './context/Auth'
+import { AppSettingsProvider, useAppSettings } from './context/AppSettings'
 import CalendarPage from './pages/CalendarPage'
 import ClientDetailPage from './pages/ClientDetailPage'
 import ClientsPage from './pages/ClientsPage'
 import ClientTherapyRecordsPage from './pages/ClientTherapyRecordsPage'
+import LoginPage from './pages/LoginPage'
 import PurchasesPage from './pages/PurchasesPage'
 import ReportsPage from './pages/ReportsPage'
 import TherapyRecordsPage from './pages/TherapyRecordsPage'
@@ -26,21 +29,37 @@ const { Header, Sider, Content } = Layout
 // 側邊欄收合狀態存在 localStorage，重新整理後保留
 const COLLAPSED_KEY = 'crm.siderCollapsed'
 
+/** 沒登入就顯示登入頁（網址不變，登入後直接回到原本的頁面）。 */
 export default function App() {
+  const { status, user } = useAuth()
+  if (status === 'checking') {
+    return (
+      <div className="login-page">
+        <Spin size="large" />
+      </div>
+    )
+  }
+  if (!user) return <LoginPage />
+  // 換人登入時重新建立分院選擇（回到登入者自己的分院）
+  return (
+    <AppSettingsProvider key={user.employee_id}>
+      <AppShell />
+    </AppSettingsProvider>
+  )
+}
+
+function AppShell() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { clinicId, setClinicId, operatorId, setOperatorId } = useAppSettings()
+  const user = useCurrentUser()
+  const { logout } = useAuth()
+  const { clinicId, setClinicId, canSwitchClinic } = useAppSettings()
   const clinics = useClinics()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1')
   const toggleCollapsed = () => {
     localStorage.setItem(COLLAPSED_KEY, collapsed ? '0' : '1')
     setCollapsed(!collapsed)
   }
-  const employees = useEmployees()
-
-  // 操作者：只列目前在職的員工（已登記離職日、但還沒到的也算在職，SP 以當天判斷）
-  const today = dayjs().format('YYYY-MM-DD')
-  const operators = (employees.data ?? []).filter((e) => !e.resigned_on || e.resigned_on > today)
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -86,27 +105,30 @@ export default function App() {
           <Space size="large">
             <Space>
               <Typography.Text className="header-label">分院</Typography.Text>
-              <Select
-                style={{ width: 120 }}
-                value={clinicId}
-                onChange={setClinicId}
-                loading={clinics.isLoading}
-                options={(clinics.data ?? []).map((c) => ({ value: c.clinic_id, label: c.clinic_name }))}
-              />
+              <Tooltip title={canSwitchClinic ? undefined : '只有管理員可以切換分院'}>
+                <Select
+                  style={{ width: 120 }}
+                  value={clinicId}
+                  onChange={setClinicId}
+                  disabled={!canSwitchClinic}
+                  loading={clinics.isLoading}
+                  // 非管理員固定自己的分院：清單還沒載入時先用登入資料的分院名稱
+                  options={
+                    clinics.data
+                      ? clinics.data.map((c) => ({ value: c.clinic_id, label: c.clinic_name }))
+                      : [{ value: user.clinic_id, label: user.clinic_name }]
+                  }
+                />
+              </Tooltip>
             </Space>
             <Space>
-              <Typography.Text className="header-label">目前操作者</Typography.Text>
-              <Select
-                style={{ width: 180 }}
-                value={operatorId}
-                onChange={setOperatorId}
-                loading={employees.isLoading}
-                options={operators.map((e) => ({
-                  value: e.employee_id,
-                  label: `${e.employee_name}（${e.clinic_name}・${e.position_name}）`,
-                }))}
-              />
-              <Tag color="orange">開發模式</Tag>
+              <UserOutlined className="header-label" />
+              <Typography.Text className="header-label">
+                {user.employee_name}（{user.clinic_name}・{user.position_name}）
+              </Typography.Text>
+              <Button className="header-button" type="text" icon={<LogoutOutlined />} onClick={logout}>
+                登出
+              </Button>
             </Space>
           </Space>
         </Header>

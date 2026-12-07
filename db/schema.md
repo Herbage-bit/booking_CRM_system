@@ -190,7 +190,7 @@ stateDiagram-v2
   - 取消時間、取消原因、誰取消、取消了哪位客戶一律查 `booking_log`（`vw_booking_log_detail.canceled_by`：`to_status = pending` 是客戶取消，`canceled` 是員工取消）。所以某位客戶的預約與取消紀錄要查 log，不能只查 `booking`。
   - V010 之前的客戶取消是「原列改 `canceled` + 新增一列 `pending`」，那些舊資料不回填，log 的 `to_status` 也是 `canceled`，要看 `note`（「客戶取消；…」）才分得出來。
 - **時段的分院（`booking.clinic_id`）**：治療師不跨分院，所以由 SP 取治療師當下所屬的分院寫入，不由外部傳入。`usp_create_booking` 開設時寫入；`usp_reschedule_booking` 改派或改時間時，依（新）治療師目前的分院重寫；客戶取消不改分院（同一列回到 pending）；`usp_change_booking_purchase`、`usp_booking_client` 不改分院。治療師轉調後，已開好的時段與過去的業績都留在原分院；未來的時段要改到新分院，就用 `usp_reschedule_booking` 重新排或取消重開。V009 之前的時段以套用當下治療師的分院回填（近似值）。
-- **鎖的順序**：同時鎖多張表時，一律 `booking` → `client_purchased` → `client`。
+- **鎖的順序**：同時鎖多張表時，一律 `employee` → `booking` → `client_purchased` → `client`。`employee` 排第一：`usp_update_employee`（登記離職、轉院）與 `usp_reschedule_booking`（改派治療師）都先 `UPDLOCK` 鎖員工再碰 `booking`。
 - **操作紀錄**：所有寫入 `booking` 的動作都透過 stored procedure，並在同一個 transaction 內寫一筆 `booking_log`。誰在何時做了什麼一律查 `booking_log`（`booking` 本身不記操作者）。
   - 每筆 log 都記下操作完成後這筆預約的快照：`purchased_id`、`employee_id`、`clinic_id`、`started_at`、`ended_at`。`booking` 只保留目前的值，歷程要看當時的療程、治療師、分院、時段，一律用快照，不要 join `booking`。
   - **快照的例外**：客戶取消（`cancel`、`booked → pending`）那筆 log 的 `purchased_id` 記**被取消的購買紀錄**，不是操作後的 NULL。查某位客戶或某筆購買的取消紀錄，可以直接用 `purchased_id` 篩 log（`ix_booking_log_purchased_id`）。員工取消已預約的時段時，`booking` 本來就保留 `purchased_id`，不需要例外。由 `ck_booking_log_status_purchased` 保證：`to_status = pending` 時，只有這種 log 可以有 `purchased_id`。
@@ -234,7 +234,7 @@ stateDiagram-v2
 | 物件 | 用途 | 狀態 |
 |---|---|---|
 | `fn_get_used_session_count` | 某筆購買紀錄的已用堂數（扣堂規則唯一定義處） | 已完成 |
-| `fn_rebuy_rate` | 續課率：截止時間前的客戶數（`client_count`）、續課客戶數（`client_rebuy_count`）與續課率（`rebuy_rate`，%），回傳一列。參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`，後兩個傳 NULL 表示不篩選；參數都在彙總前套用，所以用 function 而不是 view。T-SQL 的 function 參數即使有預設值也不能省略，要傳 NULL 或 `DEFAULT`：`SELECT * FROM dbo.fn_rebuy_rate(@before, NULL, NULL)`。列出每位員工：`FROM dbo.employee AS e CROSS APPLY dbo.fn_rebuy_rate(@before, e.employee_id, NULL)` | 已完成 |
+| `fn_rebuy_rate` | 續課率：截止時間前的客戶數（`client_count`）、續課客戶數（`client_rebuy_count`）與續課率（`rebuy_rate`，%），回傳一列。參數 `@before`（截止時間，不含）、`@employee_id`、`@therapy_list_id`、`@clinic_id`（客戶的所屬分院 `client.clinic_visit`），後三個傳 NULL 表示不篩選；參數都在彙總前套用，所以用 function 而不是 view。T-SQL 的 function 參數即使有預設值也不能省略，要傳 NULL 或 `DEFAULT`：`SELECT * FROM dbo.fn_rebuy_rate(@before, NULL, NULL, NULL)`。列出每位員工：`FROM dbo.employee AS e CROSS APPLY dbo.fn_rebuy_rate(@before, e.employee_id, NULL, NULL)` | 已完成 |
 | `vw_client_purchased` | 客戶購買紀錄與剩餘堂數，一筆購買紀錄一列（含尚未約過的療程）；另含客戶電話與所屬分院（`clinic_visit`、`clinic_name`）、療程售價、購買與退費的操作者姓名（療程管理用） | 已完成 |
 | `vw_booking_log_detail` | 預約操作歷程，一筆 log 一列；療程、治療師、分院、時段從快照 join。後端以 `WHERE booking_id = ? ORDER BY acted_at, log_id` 查詢（不要把整張 log 傳到前端），「改了什麼」由前端比較相鄰兩筆 ；`canceled_by` 由 `action`、`to_status` 推得（客戶取消 → `pending`、員工取消 → `canceled`） | 已完成 |
 | `usp_create_booking` | 治療師開設時段（create） | 已完成 |
@@ -254,6 +254,11 @@ stateDiagram-v2
 | `vw_employee_details` | 員工列表，一位員工一列（含已離職），含職位與分院名稱、`username`、`email`；**不含 `password_hash`**。治療師下拉選單由後端篩 `resigned_on IS NULL` | 已完成 |
 | `vw_therapy_list_details` | 療程清單，一個品項一列（含已停售）。買課時由後端篩 `retired_on IS NULL`；單堂價不在這裡算 | 已完成 |
 | `vw_clinic_details` | 分院清單，一家分院一列（含已停業）。客戶建檔時由後端篩 `closed_on IS NULL` | 已完成 |
+| `usp_update_employee` | 修改員工資料、轉調分院、登記離職日，整筆覆蓋（`@resigned_on` 傳 NULL = 撤銷離職）；只限在職的管理員。不改 `username` 與密碼。已離職的員工也可以改；停業只在轉院時檢查；email 全系統不重複；離職日（含）之後還有 `booked` 的時段就擋下（範圍鎖住 `booking`，避免同時預約） | 已完成 |
+| `usp_get_employee_login` | 登入用：依 `username` 回傳在職員工的登入資料（含 `password_hash`），結果集 1 列或 0 列；帳號不存在、已離職都回 0 列、不丟錯誤。bcrypt 比對在後端。`password_hash` 只能經由這支 SP 讀到（不放進任何 view） | 已完成 |
+| `usp_set_employee_password` | 設定員工密碼：管理員重設任何員工，或員工修改自己的；只傳入 bcrypt hash（只檢查格式）。本人修改時，舊密碼由後端比對 | 已完成 |
+| `vw_position_details` | 職位清單，一個職位一列（1 管理員、2 員工、3 客戶）。新增、修改員工的職位下拉選單由後端篩 `position_id IN (1, 2)` | 已完成 |
+| `usp_add_employee` | 新增員工，只限在職的管理員（`@operator` 的 `position_id` = 1）；密碼由後端 bcrypt 雜湊後傳入 `@password_hash`（只檢查格式）。`position_id` 只能是 1 / 2，email 必填並檢查格式，`username`、`email` 全系統不可重複（各自加範圍鎖，順序 username → email），分院存在且未停業，`@employee_id` 回傳新編號 | 已完成 |
 
 基本資料 view（`vw_*_details`）：base table 不開放讀取，下拉選單與列表一律讀 view。欄位逐一列出、不用 `SELECT *`：view 的欄位在建立時就固定，table 新增欄位不會自動出現；刪除或改名欄位時，重跑 view 會直接報錯，部署時就能發現。table 新增欄位時，要判斷是否加進對應的 view（例如 `line_id`、`password_hash` 刻意不放）。
 

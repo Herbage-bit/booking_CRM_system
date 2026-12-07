@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query
 
 from .. import db
-from ..deps import CurrentEmployee
+from ..deps import CurrentOperator, Operator
 from ..schemas import Refund
 
 router = APIRouter(prefix="/purchases", tags=["購買紀錄"])
@@ -26,15 +26,17 @@ STATUS_FILTERS: dict[str, str] = {
 }
 
 
-def get_purchase(purchased_id: int) -> dict:
+def get_purchase(purchased_id: int, operator: Operator) -> dict:
+    """購買紀錄的分院是客戶的所屬分院（clinic_visit）；其他分院的也回 404。"""
     rows = db.run(f"SELECT {PURCHASE_COLUMNS} FROM dbo.vw_client_purchased WHERE purchased_id = ?", [purchased_id])
-    if not rows:
+    if not rows or not operator.can_access(rows[0]["clinic_visit"]):
         raise HTTPException(status_code=404, detail="購買紀錄不存在")
     return rows[0]
 
 
 @router.get("")
 def list_purchases(
+    operator: CurrentOperator,
     clinic_id: int | None = None,
     q: str | None = None,
     list_id: int | None = None,
@@ -46,11 +48,12 @@ def list_purchases(
 ):
     """療程管理：查購買或退費紀錄，依 date_field 新到舊排序。
 
-    clinic_id：客戶所屬分院。q：客戶姓名或電話的部分字串，或病歷號（client_id，完全相符）。
+    clinic_id：客戶所屬分院（非管理員一律是自己的分院）。q：客戶姓名或電話的部分字串，或病歷號（client_id，完全相符）。
     date_field 決定 from / to（前含後不含）篩哪個時間：purchased_at = 購買紀錄，refund_at = 退費紀錄
     （refund_at 為 NULL 的不會出現在退費紀錄）。
     """
     where, params = [], []
+    clinic_id = operator.clinic_filter(clinic_id)
     if clinic_id is not None:
         where.append("clinic_visit = ?")
         params.append(clinic_id)
@@ -87,10 +90,13 @@ def list_purchases(
 
 
 @router.post("/{purchased_id}/refund")
-def refund(purchased_id: int, body: Refund, operator: CurrentEmployee):
-    """還有已預約（booked）的課時不能退費，要先取消（50804）；全部堂數都完課的不能退費（50805），部分完課可以。"""
+def refund(purchased_id: int, body: Refund, operator: CurrentOperator):
+    """還有已預約（booked）的課時不能退費，要先取消（50804）；全部堂數都完課的不能退費（50805），部分完課可以。
+    非管理員只能退自己分院客戶的購買（不存在與其他分院都回 404）；管理員不先查，不存在時由 SP 回 50802。"""
+    if not operator.is_admin:
+        get_purchase(purchased_id, operator)
     db.call_procedure(
         "usp_refund",
-        {"purchased_id": purchased_id, "operator": operator, "refund_reason": body.refund_reason},
+        {"purchased_id": purchased_id, "operator": operator.employee_id, "refund_reason": body.refund_reason},
     )
-    return get_purchase(purchased_id)
+    return get_purchase(purchased_id, operator)
