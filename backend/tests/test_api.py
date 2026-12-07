@@ -56,9 +56,15 @@ def test_usable_purchases(client):
             assert p["refund_at"] is None and p["remaining_count"] > 0
 
 
-def test_write_requires_operator(client):
-    r = client.post("/api/bookings", json=PAST)
+def test_write_requires_operator(anon_client):
+    r = anon_client.post("/api/bookings", json=PAST)
     assert r.status_code == 401
+
+
+def test_read_requires_login(anon_client):
+    for path in ("/api/clinics", "/api/employees", "/api/bookings", "/api/clients", "/api/purchases", "/api/reports/revenue"):
+        assert anon_client.get(path).status_code == 401, path
+    assert anon_client.get("/api/health").status_code == 200
 
 
 def test_sp_error_is_returned_as_business_error(client):
@@ -161,9 +167,9 @@ def test_therapy_record_only_in_detail(client):
     assert "therapy_record" in client.get(f"/api/bookings/{done['booking_id']}").json()
 
 
-def test_therapy_record_requires_operator(client):
+def test_therapy_record_requires_operator(client, anon_client):
     done = _booking_with_status(client, "completed")
-    r = client.post(f"/api/bookings/{done['booking_id']}/therapy-record", json={"therapy_record": "x"})
+    r = anon_client.post(f"/api/bookings/{done['booking_id']}/therapy-record", json={"therapy_record": "x"})
     assert r.status_code == 401
 
 

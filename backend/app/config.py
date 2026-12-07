@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     )
     # 預設不是 dev：沒有設定 .env 時，開發用的操作者 header 不會生效
     auth_mode: str = "jwt"
+    # 簽 JWT 的金鑰，至少 32 字元；不進 git（本機放 .env，上 AWS 放 SSM Parameter Store）。
+    # 沒設定時登入與驗證 token 會回 500，不會用預設值簽出可以被猜到的 token。
+    jwt_secret: str = ""
+    # token 有效時間：大約一個班。員工登記離職後，舊 token 最多再用這麼久
+    # （寫入時各 SP 會檢查操作者是否在職；/auth/me 也會檢查）
+    jwt_expire_hours: int = 8
     cors_origins: str = ""
 
     @property

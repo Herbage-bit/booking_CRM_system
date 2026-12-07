@@ -20,8 +20,9 @@ GO
 	- 今天之後的預約、新客戶購課、取消、改期一律呼叫 SP。
 	- 全部包在一個 transaction 裡，任何一步失敗就全部 rollback。
 
-	員工密碼：password_hash 目前是佔位字串（不是 bcrypt 格式，無法登入）。
-	登入功能完成後，以 usp_set_employee_password 寫入真正的 bcrypt hash。
+	員工密碼（開發用）：所有 seed 員工的密碼都是 crm-dev-pass，帳號見下方第 1 節（例如 admin、sam）。
+	資料庫只存它的 bcrypt hash（@dev_password_hash）；backend/tests/conftest.py 的 DEV_PASSWORD 要與這裡一致。
+	已離職的 Leo（leo）登不進去。正式環境不可使用 seed。
 
 	資料內容（測試情境）：
 	- 分院：台北、台中、台南，以及已停業的高雄（測試 closed_on 篩選）
@@ -61,7 +62,8 @@ DECLARE
 	@old_price_retired_on DATE = DATEADD(DAY, -60, @today),
 	@leo_resigned_on DATE = DATEADD(DAY, -20, @today),
 	@admin INT = 1,
-	@placeholder_hash NVARCHAR(255) = N'!seed-placeholder: 登入功能完成後以 usp_set_employee_password 重設';
+	-- bcrypt('crm-dev-pass')，由後端的 app.auth.hash_password 產生；開發用，正式環境不可使用
+	@dev_password_hash NVARCHAR(255) = N'$2b$12$BZCo3D66AatWJdwGXdYOn.SWoybbyubBV6wMgwsBiokFT4Zs5sxhC';
 
 BEGIN TRAN;
 
@@ -89,7 +91,7 @@ INSERT dbo.employee
 	(employee_id, employee_name, position_id, clinic_id, username, password_hash,
 	 email, phone, sex, birth_on, on_board_date, resigned_on)
 SELECT
-	v.id, v.name, v.pos, v.clinic, v.username, @placeholder_hash,
+	v.id, v.name, v.pos, v.clinic, v.username, @dev_password_hash,
 	CONCAT(v.username, N'@example.com'), v.phone, v.sex,
 	DATEADD(DAY, -v.id * 37, DATEADD(YEAR, -v.age, @today)),
 	DATEADD(DAY, -v.id * 11, DATEADD(YEAR, -v.years, @today)),

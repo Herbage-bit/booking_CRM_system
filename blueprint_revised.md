@@ -116,7 +116,7 @@ GitHub Actions 透過 OIDC 取得 AWS 短期憑證（不在 GitHub 存放 AWS �
   - 日期相對於執行當天：過去約 4 個月的購買與預約歷史，加上未來 3 週的預約與空時段。
   - 過去的資料直接 INSERT（SP 一律用現在時間，無法寫入過去的時段），`booking_log` 比照 SP 的寫法；今天之後的購課、開時段、約課、取消、改期都呼叫 SP。
   - 除了上面的分院、治療師、療程，另外加入測試用的資料：管理員 Admin（`employee_id` = 1）、已停業的高雄分院、已離職的治療師 Leo（台中）、已停售的「徒手治療五堂（舊價）」、客戶 49 位（部分綁定 LINE、部分沒留電話；其中一位在兩間分院各有一筆，同電話、同 email；約 1/4 沒留 email；32–49 只有過去約 5 個月的紀錄，讓每間分院的歷史資料都有上百筆）、退費 8 筆（每間分院至少 2 筆，都是一堂都還沒上過就全額退）、爽約與取消（客戶取消、治療師取消）。
-  - 員工的 `password_hash` 目前是佔位字串，無法登入；登入功能完成後以 `usp_set_employee_password` 寫入。
+  - 員工的 `password_hash` 是開發用密碼的 bcrypt hash（密碼寫在 seed 開頭），正式環境不可使用 seed。
 
 3. DB table設計
 ```mermaid
@@ -296,7 +296,7 @@ booking_log{
       - 同一個 transaction 寫一筆 `booking_log`，沿用 `update`（狀態不變，`reason` = `寫治療紀錄`），不需新增 migration。log 只記誰在何時寫的，紀錄內容只存在 `booking`
       - 後端 `POST /bookings/{id}/therapy-record`；前端在預約詳情抽屜（完課的時段）顯示完整紀錄並補充
    - 登入
-   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`employee_name`、`username`、`password_hash`、`position_id`、`clinic_id`（結果集，找到 1 列、找不到 0 列）；bcrypt 比對在後端進行 ✅ 已完成（DB；後端 API 與前端待做）
+   1. usp_get_employee_login: 依 `username` 回傳在職員工的 `employee_id`、`employee_name`、`username`、`password_hash`、`position_id`、`clinic_id`（結果集，找到 1 列、找不到 0 列）；bcrypt 比對在後端進行 ✅ 已完成（後端 `POST /auth/login` 發 JWT、前端登入頁）
       - 帳號不存在、已離職都回 0 列、不丟錯誤，對外一律「帳號或密碼錯誤」，避免試出哪些帳號存在；所以沒有錯誤代碼區段
       - 在職與其他 SP 的操作者檢查相同：到離職日當天才不能登入；帳號先 `TRIM`，定序不分大小寫
       - 後端：找不到帳號時也要用假 hash 跑一次 bcrypt（回應時間一致）；seed 的佔位 hash 不是 bcrypt 格式，`checkpw` 會丟 `ValueError`，要當成登入失敗
