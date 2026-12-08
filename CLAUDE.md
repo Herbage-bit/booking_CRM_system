@@ -1,4 +1,4 @@
-# 自費物理治療個案管理 CRM
+# 自費物理治療預約與客戶管理系統
 
 結訓專題。前端 React/Vite、後端 Python FastAPI、資料庫 SQL Server，Docker 部署到 AWS。整體規劃見 `blueprint_revised.md`。
 

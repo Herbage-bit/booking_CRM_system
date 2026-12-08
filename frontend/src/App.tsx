@@ -68,7 +68,13 @@ function AppShell() {
       <Sider width={240} collapsedWidth={72} collapsed={collapsed} trigger={null} collapsible>
         <div className={`brand${collapsed ? ' collapsed' : ''}`}>
           <MedicineBoxOutlined className="brand-icon" />
-          {!collapsed && <span>物理治療個案管理系統</span>}
+          {/* 系統全名放不進 240px 的側邊欄，分兩行 */}
+          {!collapsed && (
+            <span className="brand-name">
+              <small>自費物理治療</small>
+              預約與客戶管理系統
+            </span>
+          )}
         </div>
         <Menu
           theme="dark"

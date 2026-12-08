@@ -15,7 +15,7 @@ from .routers import bookings, clients, employees, masters, purchases, reports
 
 logging.basicConfig(level=logging.INFO)
 
-app = FastAPI(title="自費物理治療個案管理 CRM API")
+app = FastAPI(title="自費物理治療預約與客戶管理系統 API")
 
 if settings.cors_origin_list:
     app.add_middleware(
