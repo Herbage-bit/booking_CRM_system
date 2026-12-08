@@ -1,9 +1,13 @@
-/** 登入頁：帳號、密碼。登入成功後停留在原本的網址（例如重新整理前所在的頁面）。 */
+/** 登入頁：帳號、密碼；後端有設定 GOOGLE_CLIENT_ID 時另外顯示 Google 登入。
+ *  登入成功後停留在原本的網址（例如重新整理前所在的頁面）。 */
 
 import { LockOutlined, MedicineBoxOutlined, UserOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Form, Input, Typography } from 'antd'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button, Card, Divider, Form, Input, Typography } from 'antd'
 import { useState } from 'react'
-import { errorMessage } from '../api/client'
+import { api, errorMessage } from '../api/client'
+import type { AuthConfig } from '../api/types'
+import GoogleLoginButton from '../components/GoogleLoginButton'
 import { useAuth } from '../context/Auth'
 
 interface LoginForm {
@@ -12,15 +16,34 @@ interface LoginForm {
 }
 
 export default function LoginPage() {
-  const { login, notice } = useAuth()
+  const { login, loginWithGoogle, notice } = useAuth()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 讀不到設定時就只顯示帳號密碼登入
+  const config = useQuery({
+    queryKey: ['auth-config'],
+    queryFn: () => api<AuthConfig>('/auth/config'),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const googleClientId = config.data?.google_client_id
 
   const onFinish = async ({ username, password }: LoginForm) => {
     setSubmitting(true)
     setError(null)
     try {
       await login(username, password)
+    } catch (e) {
+      setError(errorMessage(e))
+      setSubmitting(false)
+    }
+  }
+
+  const onGoogleCredential = async (credential: string) => {
+    setSubmitting(true)
+    setError(null)
+    try {
+      await loginWithGoogle(credential)
     } catch (e) {
       setError(errorMessage(e))
       setSubmitting(false)
@@ -54,6 +77,14 @@ export default function LoginPage() {
             登入
           </Button>
         </Form>
+
+        {googleClientId && (
+          <>
+            <Divider plain>或</Divider>
+            {/* 卡片最寬 400px，扣掉左右 padding 24px */}
+            <GoogleLoginButton clientId={googleClientId} width={352} onCredential={onGoogleCredential} onError={setError} />
+          </>
+        )}
       </Card>
     </div>
   )

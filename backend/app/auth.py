@@ -11,6 +11,8 @@ from .config import settings
 _ALGORITHM = "HS256"
 # bcrypt 只看前 72 bytes，bcrypt 5 超過會直接丟 ValueError
 MAX_PASSWORD_BYTES = 72
+# 設定密碼（新增員工、重設密碼）時的最短長度；登入時不檢查
+MIN_PASSWORD_LENGTH = 8
 
 # 帳號不存在時也拿這個 hash 跑一次比對，讓「帳號不存在」與「密碼錯誤」花的時間相同，
 # 不然看回應快慢就能猜出帳號是否存在

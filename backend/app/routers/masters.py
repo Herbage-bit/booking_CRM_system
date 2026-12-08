@@ -1,13 +1,11 @@
-"""基本資料：分院、員工、療程。下拉選單與日曆欄位用。
+"""基本資料：分院、職位、療程。下拉選單用，全公司共用的清單，不分院隔離。
 
-分院與療程是全公司共用的清單，不分院隔離；員工清單非管理員只列自己分院的人
-（開時段、改派只能給自己分院的治療師，見 bookings router）。
+員工清單在 employees router（非管理員只列自己分院的人）。
 """
 
 from fastapi import APIRouter
 
 from .. import db
-from ..deps import CurrentOperator
 
 router = APIRouter(tags=["基本資料"])
 
@@ -21,28 +19,13 @@ def list_clinics(active: bool = False):
     return db.run(sql + " ORDER BY clinic_id")
 
 
-@router.get("/employees")
-def list_employees(
-    operator: CurrentOperator, clinic_id: int | None = None, position_id: int | None = None, active: bool = False
-):
-    """active=true：只列沒有登記離職日的員工（可以開新時段的人）。非管理員的 clinic_id 一律是自己的分院。"""
-    where, params = [], []
-    clinic_id = operator.clinic_filter(clinic_id)
-    if clinic_id is not None:
-        where.append("clinic_id = ?")
-        params.append(clinic_id)
-    if position_id is not None:
-        where.append("position_id = ?")
-        params.append(position_id)
-    if active:
-        where.append("resigned_on IS NULL")
-    sql = (
-        "SELECT employee_id, employee_name, position_id, position_name, clinic_id, clinic_name,"
-        " on_board_date, resigned_on FROM dbo.vw_employee_details"
+@router.get("/positions")
+def list_positions():
+    """員工的職位（新增、修改員工的下拉選單）。3 = 客戶不是員工的職位，不列出（usp_add_employee 51005）。"""
+    return db.run(
+        "SELECT position_id, position_name FROM dbo.vw_position_details WHERE position_id IN (1, 2)"
+        " ORDER BY position_id"
     )
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    return db.run(sql + " ORDER BY employee_id", params)
 
 
 @router.get("/therapies")

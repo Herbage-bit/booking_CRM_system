@@ -10,6 +10,7 @@ import { errorMessage } from '../api/client'
 import { useCreateClient, useUpdateClient } from '../api/queries'
 import type { Client, Sex } from '../api/types'
 import dayjs from '../lib/dayjs'
+import { blankToNull, EMAIL_PATTERN } from '../lib/form'
 import { SEX_OPTIONS } from '../lib/labels'
 
 interface Props {
@@ -31,11 +32,6 @@ interface FormValues {
 }
 
 const DATE = 'YYYY-MM-DD'
-// 只擋明顯打錯的格式，與 SP 的檢查一致（要有 @ 與網域的點、不能有空白）
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-/** 空白字串送 null：SP 也會把空白存成 NULL，這裡先處理，畫面上的值才一致 */
-const blankToNull = (value?: string) => (value?.trim() ? value.trim() : null)
 
 export default function ClientFormModal({ client, clinicId, clinicName, onClose, onSaved }: Props) {
   const { message } = App.useApp()

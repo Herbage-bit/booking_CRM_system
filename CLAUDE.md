@@ -7,7 +7,7 @@
 - 規劃、API 清單、畫面設計與改動紀錄：`system_layout.md`。改了前後端就更新它的第 6 節（步驟狀態）與第 8 節（改動紀錄）；API 有增減就更新 4-4。
 - `backend/`：FastAPI + pyodbc，不用 ORM。讀取只查 view / function，寫入只呼叫 SP（`app/db.py` 的 `run`、`call_procedure`），參數一律用 `?` 綁定。SP 的錯誤代碼對應 HTTP 狀態在 `app/errors.py`。
 - `frontend/`：React + Vite + TypeScript + Ant Design。API 呼叫集中在 `src/api/`；時間一律送本地時間、不帶時區（`src/lib/dayjs.ts` 的 `toApi`）。
-- 目前操作者：從登入取得的 JWT（`Authorization: Bearer`）讀（`app/deps.py`）；除了 `/auth/login`、`/health`，所有 API（包括讀取）都要登入。`AUTH_MODE=dev` 時，沒帶 token 的請求另外接受 header `X-Dev-Employee-Id`（給 pytest 與 curl，前端不用），正式環境不可設為 dev。密碼只在後端以 bcrypt 處理（`app/auth.py`），資料庫只存 hash。seed 員工的開發用密碼寫在 `db/seed/seed_mock_data.sql` 開頭。
+- 目前操作者：從登入取得的 JWT（`Authorization: Bearer`）讀（`app/deps.py`）；除了 `/auth/login`、`/health`，所有 API（包括讀取）都要登入。`AUTH_MODE=dev` 時，沒帶 token 的請求另外接受 header `X-Dev-Employee-Id`（給 pytest 與 curl，前端不用），正式環境不可設為 dev。密碼只在後端以 bcrypt 處理（`app/auth.py`），資料庫只存 hash。Google 登入（`app/google_auth.py`）以員工 email 當白名單，`GOOGLE_CLIENT_ID` 留白時不啟用。seed 員工的開發用密碼寫在 `db/seed/seed_mock_data.sql` 開頭。
 - 改完要跑：`backend` 的 pytest、`frontend` 的 `npx tsc -b` 與 `npx oxlint`。
 
 ## 資料庫

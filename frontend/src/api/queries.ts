@@ -13,8 +13,12 @@ import type {
   ClientUpdateInput,
   Clinic,
   Employee,
+  EmployeeCreateInput,
+  EmployeeDetail,
+  EmployeeUpdateInput,
   PerformanceGroup,
   PerformanceReport,
+  Position,
   Purchase,
   PurchaseStatus,
   RebuyReport,
@@ -346,5 +350,60 @@ export function useRebuyRate(filter: RebuyFilter) {
     queryKey: ['reports', 'rebuy', filter],
     queryFn: () => api<RebuyReport>('/reports/rebuy-rate', { query: { ...filter } }),
     placeholderData: (previous) => previous,
+  })
+}
+
+// ---------- 員工管理（只限管理員） ----------
+
+export function usePositions() {
+  return useQuery({
+    queryKey: ['positions'],
+    queryFn: () => api<Position[]>('/positions'),
+    staleTime: Infinity,
+  })
+}
+
+/** 所有分院的員工（含已離職）與聯絡資料；人數不多，篩選在前端做 */
+export function useEmployeeDetails() {
+  return useQuery({
+    queryKey: ['employees', 'detail'],
+    queryFn: () => api<EmployeeDetail[]>('/employees', { query: { detail: true } }),
+  })
+}
+
+function useInvalidateEmployees() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      // 也包含日曆、報表用的員工清單（['employees']）
+      queryClient.invalidateQueries({ queryKey: ['employees'] }),
+      // 日曆與報表上的治療師姓名、分院
+      queryClient.invalidateQueries({ queryKey: ['bookings'] }),
+      queryClient.invalidateQueries({ queryKey: ['booking'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports'] }),
+    ])
+}
+
+export function useCreateEmployee() {
+  const invalidate = useInvalidateEmployees()
+  return useMutation({
+    mutationFn: (body: EmployeeCreateInput) => api<EmployeeDetail>('/employees', { method: 'POST', body }),
+    onSuccess: invalidate,
+  })
+}
+
+export function useUpdateEmployee(employeeId: number) {
+  const invalidate = useInvalidateEmployees()
+  return useMutation({
+    mutationFn: (body: EmployeeUpdateInput) => api<EmployeeDetail>(`/employees/${employeeId}`, { method: 'PUT', body }),
+    onSuccess: invalidate,
+  })
+}
+
+/** 管理員重設員工的密碼（不需要舊密碼） */
+export function useResetPassword(employeeId: number) {
+  return useMutation({
+    mutationFn: (password: string) =>
+      api<void>(`/employees/${employeeId}/password`, { method: 'POST', body: { password } }),
   })
 }

@@ -17,7 +17,10 @@ interface AuthState {
   /** 被登出的原因（例如登入已過期），顯示在登入頁 */
   notice: string | null
   login: (username: string, password: string) => Promise<void>
+  loginWithGoogle: (credential: string) => Promise<void>
   logout: () => void
+  /** 重新讀取目前登入的員工（改了自己的資料之後） */
+  refreshUser: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -64,9 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 任何 API 回 401（token 過期）：回到登入頁
   useEffect(() => onUnauthorized((message) => signOut(message)), [signOut])
 
-  const login = useCallback(
-    async (username: string, password: string) => {
-      const result = await api<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } })
+  // 密碼登入與 Google 登入成功後相同：存 token、回到登入者自己的分院、清掉上一位的快取
+  const signIn = useCallback(
+    (result: LoginResponse) => {
       setToken(result.access_token)
       localStorage.removeItem(CLINIC_KEY)
       queryClient.clear()
@@ -77,9 +80,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   )
 
+  const login = useCallback(
+    async (username: string, password: string) => {
+      signIn(await api<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } }))
+    },
+    [signIn],
+  )
+
+  /** credential：Google Identity Services 回傳的 ID token，由後端驗證並比對白名單 */
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      signIn(await api<LoginResponse>('/auth/google', { method: 'POST', body: { credential } }))
+    },
+    [signIn],
+  )
+
   const logout = useCallback(() => signOut(null), [signOut])
 
-  return <AuthContext.Provider value={{ status, user, notice, login, logout }}>{children}</AuthContext.Provider>
+  // 管理員改了自己的資料（姓名、分院、職位）後重新讀取，頂端列與權限才會跟著變；
+  // 401（例如登記自己今天離職）已由 onUnauthorized 處理
+  const refreshUser = useCallback(async () => {
+    try {
+      setUser(await api<CurrentUser>('/auth/me'))
+    } catch {
+      // 其他錯誤：保留原本的資料，下次重新整理時再確認
+    }
+  }, [])
+
+  return (
+    <AuthContext.Provider value={{ status, user, notice, login, loginWithGoogle, logout, refreshUser }}>{children}</AuthContext.Provider>
+  )
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
