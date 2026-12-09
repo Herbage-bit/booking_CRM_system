@@ -128,6 +128,7 @@ sequenceDiagram
 - 日曆畫面（你的截圖是「每位人員一欄」的檢視）可用 **FullCalendar** 的 `resource-timegrid`（resource 為治療師），不需要自己刻。注意 FullCalendar 的 resource 外掛部分為付費授權（Scheduler），請先確認授權是否符合課程用途；替代方案有 `react-big-calendar` 搭配自訂 resource 欄位。
 - 資料請求建議用 TanStack Query，處理快取與重新整理。
 - 同一個 React 專案內增加 `/liff/*` 路由給客戶使用，與員工後台共用同一個網域，LIFF 的 Endpoint URL 就填 CloudFront 網址。
+  - （2026-12-09 實作時調整）改成同一個 Vite 專案的**第二個入口** `liff.html`（`src/liff/`），與員工後台分開打包；Endpoint URL 填 `https://<網域>/liff.html`。不用 `/liff/*` 子路徑：CloudFront 對找不到的路徑會回員工後台的 `index.html`。
 - 截圖來源是現成產品（reservalue），簡報時請標明「參考畫面」。
 
 ### 2.5 LINE 整合

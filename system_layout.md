@@ -48,8 +48,11 @@ tibame_finalProject/
 │  │  │                      PurchaseStatusTag、LargeUI（放大版面）、TherapyRecord（治療紀錄）、
 │  │  │                      EmployeeFormModal（新增 / 編輯員工）、ResetPasswordModal
 │  │  ├─ App.tsx             版面（選單、分院切換、操作者切換）與路由
-│  │  └─ main.tsx
-│  └─ vite.config.ts         開發時 /api 代理到後端 :8000
+│  │  ├─ main.tsx
+│  │  └─ liff/               客戶（LINE LIFF）頁面：main.tsx、LiffApp（綁定 / 我的預約）、api.ts（型別與 /api/liff 呼叫）、
+│  │                         mock.ts（開發用假資料）、identity.ts（LINE ID token，尚未接 LIFF SDK）
+│  ├─ liff.html              客戶入口（與 index.html 分開打包）
+│  └─ vite.config.ts         開發時 /api 代理到後端 :8000；兩個入口（index.html、liff.html）
 ├─ db/deploy.ps1             依部署順序建資料庫（migration → functions → views → SP，可加 seed），本機與 CI 共用
 ├─ .github/workflows/ci.yml  PR 檢查：前端 build + oxlint；SQL Server 容器從空資料庫建 schema、灌 seed、跑 pytest
 ├─ .claude/launch.json       預覽用的啟動設定（前端、後端）
@@ -241,6 +244,16 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 - 中間是當天的收款明細：時間、類型（購買 / 退費）、客戶、療程、金額（退費為負數）、經手人。
 - 下方「結帳紀錄」列出這間分院的結帳（新到舊）：日期、系統金額、短少、實收、結果、結帳人、結帳時間；點一列切到那一天。
 
+### 5-7. 客戶（LINE LIFF）
+
+- 第二個入口 `liff.html`（`src/liff/`），與員工後台分開打包：不載入員工的登入、路由、日曆與報表，客戶只下載自己那包。開發時開 `http://localhost:5173/liff.html`。
+- 只有兩個畫面，不用路由（也不用網址子路徑：CloudFront 對找不到的路徑會回員工後台的 `index.html`）：
+  - **綁定**（`GET /me` 回 `bound = false` 時）：輸入電話與姓名 → `POST /bind`（`usp_bind_client_line`）。電話送出前只留數字；錯誤顯示後端訊息（51404 等）。
+  - **我的預約**：「〇〇〇 您好」與本人有資料的分院；即將到來的預約卡片（日期、時間、療程、分院、治療師），今天的標「今天」；提示更改或取消請聯絡診所。
+- 預計的後端 API（`routers/liff.py`，尚未實作；型別在 `src/liff/api.ts`）：`GET /api/liff/me`（`bound`、`client_name`、`clinic_names`）、`POST /api/liff/bind`（`phone`、`client_name` → `bound_count`）、`GET /api/liff/bookings`（`vw_client_booking_check`，只回還沒開始的）。請求帶 LINE ID token（`Authorization: Bearer`），`line_id` 由後端驗證後取得，前端不送。`GET /me` 需要讀客戶自己的 `client` 資料，目前沒有對應的 view，做後端時要新增。
+- 後端還沒做：開發模式預設用 `mock.ts` 的假資料（測試帳號 0912345678／王小明，頁尾可重設綁定）；設 `VITE_LIFF_MOCK=false` 改打後端。正式打包一律打後端。
+- 還沒接 LIFF SDK（`@line/liff`）：LINE 只能開 HTTPS 的公開網址，部署後再接（`identity.ts` 寫了步驟）。
+
 ---
 
 ## 6. 實作步驟
@@ -263,6 +276,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | 12 | Google 登入（白名單 = 員工 email），`GOOGLE_CLIENT_ID` 留白時不啟用 | ✅（尚未啟用） |
 | 13 | 資料庫帳號：login `booking_app_api` / user `app_api`（員工後台，只授權後端用到的 view / function / SP）、login `booking_client_api` / user `client_api`（LIFF，尚未授權）；後端改用 `booking_app_api` 連線 | ✅（本機；AWS 部署時再建） |
 | 14 | 新增治療紀錄對話框（治療紀錄頁）；每日結帳（DB V013：`daily_settlement`、`usp_settle_daily`、`vw_daily_settlement_details`） | ✅ |
+| 15 | 客戶 LIFF 前端：第二個入口 `liff.html`，綁定與我的預約兩個畫面（見 5-7） | 前端（假資料）✅；後端 API、LIFF SDK 待做 |
 
 ### 本機啟動
 
@@ -354,3 +368,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-09 | 客戶綁定 LINE 帳號（DB）：新增 `usp_bind_client_line`（`@line_id`、`@phone`、`@client_name`，`@bound_count` OUTPUT）。電話 + 姓名雙重比對，綁定本人在所有營業中分院的資料；已綁其他 LINE（51405）或這個 LINE 已綁給別人（51406）整筆擋下；錯誤代碼 514xx。`setup_logins.sql`：第一次授權 `role_client`（`EXECUTE`）。本機實測 13 種情況後還原資料。後端 LIFF API 與前端尚未做 |
 | 2026-12-09 | `usp_bind_client_line` 改寫（依使用者版本，邏輯不變，51405、51406 訊息改寫）；新增 `vw_client_booking_check`：客戶查自己已預約（`booked`）的課，建在 `vw_booking_detail` 上再 join `client` 取 `line_id`，欄位只有 `booking_id`、`line_id`、客戶、時段所在分院、療程名稱、治療師、起訖與預約時間，後端以 `WHERE line_id = ?` 篩選。`setup_logins.sql`：`role_client` 加上這個 view 的 `SELECT`。後端 LIFF API 與前端尚未做 |
 | 2026-12-09 | 客戶 RLS（DB）：新增 `db/repeatable/rls/rls_client.sql`，原則 `pol_client_line` 以 FILTER 述詞 `fn_rls_client(line_id)` 掛在 `dbo.client`，`client_api` 只看得到 `SESSION_CONTEXT(N'line_id')` 那位客戶的列（沒設定就看不到），`app_api`、`dbo` 放行；`booking` 靠 `vw_client_booking_check` 的 INNER JOIN `client` 間接過濾。`usp_bind_client_line` 加 `WITH EXECUTE AS OWNER`（綁定前看不到自己的列）。`deploy.ps1` 在 SP 之後執行 `repeatable/rls`；`CLAUDE.md` 加上述詞函式 `SCHEMABINDING` 的例外。本機以 `EXECUTE AS USER` 實測 dbo、`app_api`、`client_api`（未設定 / 設定 line_id、改 read_only 的值、綁定 SP），pytest 150 個全過 |
+| 2026-12-09 | 客戶 LIFF 前端（步驟 15）：新增第二個入口 `liff.html` 與 `src/liff/`（綁定、我的預約兩個畫面，不用路由），`vite.config.ts` 以 `build.rolldownOptions.input` 打包兩個入口；LIFF 只載入自己的程式與共用的 React / Ant Design，不含日曆、報表。後端 `/api/liff` 還沒做，開發模式用假資料（`VITE_LIFF_MOCK=false` 改打後端，正式打包一律打後端）；預計的 API 與型別見 5-7、`src/liff/api.ts`。還沒接 LIFF SDK。瀏覽器以手機尺寸實測：空白送出、姓名不符（51404）、電話含橫線仍綁定成功、重新整理保留綁定、重設綁定；員工後台登入頁不受影響；`tsc -b`、`oxlint`、build 通過 |

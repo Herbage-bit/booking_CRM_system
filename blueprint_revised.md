@@ -449,6 +449,7 @@ API-.->|MessageAPI: 推播通知|server-.->user
 - **預約提醒**：由 **EventBridge Scheduler** 每天 18:00 觸發後端，查詢隔天的預約，透過 Line MessageAPI 推播提醒給客戶。
 - **查詢預約**：客戶在 Line 中開啟 LIFF 頁面，以 Line 登入後，後端驗證身分，以 `client_api` 權限查詢該客戶自己的預約。
 - **帳號綁定**：客戶第一次使用時，在 LIFF 輸入電話與姓名，雙重比對後完成 `client.line_id` 綁定（`usp_bind_client_line`，本人在各分院的資料一次綁定）。原規劃的「櫃台提供的驗證碼」先不做，之後需要更嚴格時再加。
+- **前端**：同一個 Vite 專案的第二個入口 `liff.html`（`src/liff/`），與員工後台分開打包；LIFF 的 Endpoint URL 填 `https://<網域>/liff.html`。綁定與我的預約兩個畫面 ✅ 已完成（先用假資料；後端 `/api/liff` 與 LIFF SDK 待做）
 - LIFF 與 Line webhook 都需要 HTTPS，由 CloudFront 提供。
 
 #### 2. AI agent：以自然語言協助購課、約課、銷課
