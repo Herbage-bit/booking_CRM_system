@@ -29,6 +29,18 @@ body {
   font-size: 22px;
 }
 
+.brand-name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.brand-name small {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
 /* 收合時只留圖示，置中 */
 .brand.collapsed {
   justify-content: center;

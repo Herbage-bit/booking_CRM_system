@@ -55,8 +55,8 @@ export default function LoginPage() {
       <Card className="login-card">
         <div className="login-brand">
           <MedicineBoxOutlined className="login-brand-icon" />
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            物理治療個案管理系統
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            自費物理治療預約與客戶管理系統
           </Typography.Title>
           <Typography.Text type="secondary">員工登入</Typography.Text>
         </div>
