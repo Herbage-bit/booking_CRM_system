@@ -88,6 +88,7 @@ GRANT SELECT ON OBJECT::dbo.vw_booking_detail              TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_booking_log_detail          TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_client_details              TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_client_purchased            TO role_app;
+GRANT SELECT ON OBJECT::dbo.vw_daily_settlement_details    TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_clinic_details              TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_employee_details            TO role_app;
 GRANT SELECT ON OBJECT::dbo.vw_employee_performance_detail TO role_app;
@@ -109,6 +110,7 @@ GRANT EXECUTE ON OBJECT::dbo.usp_refund                  TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_reschedule_booking      TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_save_therapy_record     TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_set_employee_password   TO role_app;
+GRANT EXECUTE ON OBJECT::dbo.usp_settle_daily            TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_update_client           TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_update_employee         TO role_app;
 

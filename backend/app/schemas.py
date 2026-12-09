@@ -1,6 +1,7 @@
 """請求的 Pydantic 模型。回應直接回傳 view 的欄位（dict），欄位定義見 db/schema.md 與各 view。"""
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
@@ -102,6 +103,18 @@ class PurchaseCourse(BaseModel):
 
 class Refund(BaseModel):
     refund_reason: Annotated[str | None, Field(default=None, max_length=100)] = None
+
+
+# ---------- 每日結帳 ----------
+
+
+class SettleDaily(BaseModel):
+    """short_amount：0 = 金額無誤，> 0 = 實收比系統金額少了多少（對應 DECIMAL(12,2)）。
+    結帳日不可晚於今天、同一天不能重複結帳，由 SP 檢查（51303 / 51305）。"""
+
+    clinic_id: int
+    settled_on: date
+    short_amount: Decimal = Field(default=Decimal(0), ge=0, max_digits=12, decimal_places=2)
 
 
 class LoginRequest(BaseModel):

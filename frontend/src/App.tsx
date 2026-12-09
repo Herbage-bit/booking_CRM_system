@@ -1,4 +1,5 @@
 import {
+  AccountBookOutlined,
   BarChartOutlined,
   CalendarOutlined,
   IdcardOutlined,
@@ -24,6 +25,7 @@ import EmployeesPage from './pages/EmployeesPage'
 import LoginPage from './pages/LoginPage'
 import PurchasesPage from './pages/PurchasesPage'
 import ReportsPage from './pages/ReportsPage'
+import SettlementsPage from './pages/SettlementsPage'
 import TherapyRecordsPage from './pages/TherapyRecordsPage'
 
 const { Header, Sider, Content } = Layout
@@ -95,6 +97,7 @@ function AppShell() {
                 { key: '/therapy-records', label: '治療紀錄' },
               ],
             },
+            { key: '/settlements', icon: <AccountBookOutlined />, label: '每日結帳' },
             { key: '/reports', icon: <BarChartOutlined />, label: '報表' },
             // 員工管理只有管理員看得到（後端也只允許管理員）
             ...(user.position_id === POSITION_ADMIN
@@ -152,6 +155,7 @@ function AppShell() {
             <Route path="/purchases" element={<LargeUI><PurchasesPage /></LargeUI>} />
             <Route path="/therapy-records" element={<LargeUI><TherapyRecordsPage /></LargeUI>} />
             <Route path="/therapy-records/:clientId" element={<LargeUI><ClientTherapyRecordsPage /></LargeUI>} />
+            <Route path="/settlements" element={<LargeUI><SettlementsPage /></LargeUI>} />
             <Route path="/reports" element={<LargeUI><ReportsPage /></LargeUI>} />
             <Route path="/employees" element={<LargeUI><EmployeesPage /></LargeUI>} />
             <Route path="*" element={<Navigate to="/calendar" replace />} />

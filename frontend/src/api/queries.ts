@@ -24,6 +24,8 @@ import type {
   RebuyReport,
   RevenueGroup,
   RevenueReport,
+  Settlement,
+  SettlementDay,
   SlotInput,
   Therapy,
 } from './types'
@@ -266,6 +268,8 @@ function useInvalidatePurchases() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['purchases'] }),
       queryClient.invalidateQueries({ queryKey: ['reports'] }),
+      // 每日結帳的當天金額
+      queryClient.invalidateQueries({ queryKey: ['settlements', 'day'] }),
     ])
 }
 
@@ -350,6 +354,34 @@ export function useRebuyRate(filter: RebuyFilter) {
     queryKey: ['reports', 'rebuy', filter],
     queryFn: () => api<RebuyReport>('/reports/rebuy-rate', { query: { ...filter } }),
     placeholderData: (previous) => previous,
+  })
+}
+
+// ---------- 每日結帳 ----------
+
+/** 某間分院某一天的收款明細、合計與結帳紀錄；on 是 'YYYY-MM-DD' */
+export function useSettlementDay(clinicId: number, on: string) {
+  return useQuery({
+    queryKey: ['settlements', 'day', clinicId, on],
+    queryFn: () => api<SettlementDay>('/settlements/day', { query: { clinic_id: clinicId, on } }),
+    placeholderData: (previous) => previous,
+  })
+}
+
+export function useSettlements(clinicId: number) {
+  return useQuery({
+    queryKey: ['settlements', 'list', clinicId],
+    queryFn: () => api<Settlement[]>('/settlements', { query: { clinic_id: clinicId } }),
+  })
+}
+
+/** 結帳：shortAmount 0 = 金額無誤，> 0 = 短少的金額。一天只能結一次 */
+export function useSettle() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { clinic_id: number; settled_on: string; short_amount: number }) =>
+      api<Settlement>('/settlements', { method: 'POST', body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settlements'] }),
   })
 }
 

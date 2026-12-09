@@ -23,6 +23,7 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 51001–51099 | `usp_add_employee` | 新增員工（管理員） |
 | 51101–51199 | `usp_update_employee` | 修改員工資料、轉調分院、登記離職（管理員） |
 | 51201–51299 | `usp_set_employee_password` | 設定員工密碼（管理員重設、本人修改） |
+| 51301–51399 | `usp_settle_daily` | 每日結帳 |
 
 `usp_get_employee_login` 不使用錯誤代碼：帳號不存在、已離職都回傳 0 列，對外一律「帳號或密碼錯誤」，避免試出哪些帳號存在。
 
@@ -298,6 +299,20 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 檢查順序：51201 → 51202 → 51203
 
 管理員可以重設任何員工的密碼；員工只能改自己的。員工自己改密碼時，「舊密碼是否正確」由後端以 bcrypt 比對（SQL Server 沒有 bcrypt），比對通過才呼叫這支 SP；管理員重設不需要舊密碼。已離職的員工也可以被重設（登入時另外擋離職）。只動 `employee` 一列，不需要範圍鎖。
+
+## `usp_settle_daily`（513xx）
+
+| 代碼 | 訊息 | 觸發條件 | 檢查位置 |
+|---|---|---|---|
+| 51301 | 操作者不存在或是已離職 | `@operator` 不存在，或 `resigned_on` ≤ 今天 | transaction 前 |
+| 51302 | 分院不存在 | `@clinic_id` 不存在（已停業的分院可以補結） | transaction 前 |
+| 51303 | 不能結算今天以後的帳 | `@settled_on` 為 NULL 或晚於今天 | transaction 前 |
+| 51304 | 短少金額不可小於 0 | `@short_amount` 為 NULL 或 < 0 | transaction 前 |
+| 51305 | 這一天已經結過帳了 | 這間分院這一天已有結帳紀錄 | transaction 內（`UPDLOCK, HOLDLOCK` 鎖住該分院該日） |
+
+檢查順序：51301 → 51302 → 51303 → 51304 → 51305
+
+系統金額（`expected_amount`）由 SP 從 `vw_revenue_detail` 計算，不由外部傳入。後端：51301 回 403，其他回 409。
 
 ## 操作紀錄（booking_log）
 
