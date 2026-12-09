@@ -122,6 +122,7 @@ WHERE employee_id = @employee_id AND started_at >= @resigned_on AND status = N'b
 
 | claim | 內容 | 後端有沒有用 |
 |---|---|---|
+| `aud` | 固定 `employee`（token 是發給誰的） | **有**：`decode_token` 一定要指定 `audience`，`deps.py` 只收 `employee`；預留之後 LIFF 客戶 token 用 `client` |
 | `sub` | `employee_id`（字串） | **有**：`deps.py` 只取這個來認人 |
 | `username` | 登入帳號 | 沒有 |
 | `position_id` | 職位（1 管理員、2 員工） | 沒有 |
@@ -129,7 +130,8 @@ WHERE employee_id = @employee_id AND started_at >= @resigned_on AND status = N'b
 | `iat` | 簽發時間 | 標準欄位 |
 | `exp` | 到期時間（簽發時間 + `JWT_EXPIRE_HOURS`） | 有：`decode_token` 驗證未過期 |
 
-- `decode_token` 只強制要求 `sub`、`exp`。
+- `decode_token` 強制要求 `sub`、`exp`、`aud`，而且 `aud` 要等於呼叫端指定的 `audience`。沒有 `aud` 的舊 token、`aud` 不符的 token 都視為無效。
+- 為什麼要 `aud`：之後客戶（LINE LIFF）也會拿到後端簽的 token，`sub` 是客戶。如果員工 API 不檢查 `aud`，客戶 token 的 `sub`（例如客戶 1）會被當成 `employee_id` 1，也就是管理員。
 - 職位、分院每個請求都重查 `vw_employee_details`，不用 token 裡的值：token 有效期間員工可能轉調、改職位或離職，token 的值會過時。離職的人直接 401。
 
 ## 簽章、不加密

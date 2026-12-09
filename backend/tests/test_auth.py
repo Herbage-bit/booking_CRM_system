@@ -24,8 +24,9 @@ def test_login_success_returns_token_and_profile(client):
     assert body["employee"]["employee_id"] == 1
     assert body["employee"]["position_id"] == 1
     assert "password_hash" not in body["employee"]
-    claims = jwt.decode(body["access_token"], settings.jwt_secret, algorithms=["HS256"])
+    claims = jwt.decode(body["access_token"], settings.jwt_secret, algorithms=["HS256"], audience="employee")
     assert claims["sub"] == "1" and claims["clinic_id"] == body["employee"]["clinic_id"]
+    assert claims["aud"] == "employee"
 
 
 def test_login_trims_and_ignores_case_of_username(client):
@@ -82,6 +83,21 @@ def test_token_signed_with_other_secret_is_401(anon_client):
         {"sub": "1", "exp": datetime.now(UTC) + timedelta(hours=1)}, "another-secret-" + "y" * 32, algorithm="HS256"
     )
     assert anon_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},  # 沒有 aud（加上 aud 之前簽的 token）
+        {"aud": "client"},  # 之後 LINE LIFF 的客戶 token：sub 是客戶，不能被當成 employee_id
+    ],
+)
+def test_token_without_employee_audience_is_401(anon_client, extra):
+    # 簽章正確、sub 指向在職的管理員，只差 aud
+    claims = {"sub": "1", "exp": datetime.now(UTC) + timedelta(hours=1), **extra}
+    token = jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
+    assert anon_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert anon_client.get("/api/clinics", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
 def test_resigned_employee_token_is_rejected_by_me(anon_client):

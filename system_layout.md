@@ -100,7 +100,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 
 ### 4-3. 登入與目前操作者
 
-- `POST /auth/login`：後端以 `usp_get_employee_login` 取得 hash，用 bcrypt 比對（`app/auth.py`），成功就發 JWT（HS256，內含 `employee_id`、`username`、`position_id`、`clinic_id`，有效 `JWT_EXPIRE_HOURS` 小時，預設 8）。帳號不存在、已離職、密碼錯誤都回 401「帳號或密碼錯誤」；帳號不存在時也用假 hash 跑一次 bcrypt，回應時間一致。
+- `POST /auth/login`：後端以 `usp_get_employee_login` 取得 hash，用 bcrypt 比對（`app/auth.py`），成功就發 JWT（HS256，內含 `aud`（固定 `employee`）、`employee_id`、`username`、`position_id`、`clinic_id`，有效 `JWT_EXPIRE_HOURS` 小時，預設 8）。帳號不存在、已離職、密碼錯誤都回 401「帳號或密碼錯誤」；帳號不存在時也用假 hash 跑一次 bcrypt，回應時間一致。
 - **Google 登入（已完成、尚未啟用）**：`GOOGLE_CLIENT_ID` 留白時不啟用（`GET /auth/config` 回 `google_client_id: null`，登入頁不顯示按鈕，`POST /auth/google` 回 404）。前端以 Google Identity Services 取得 ID token，後端用 PyJWT 驗證（Google 的公鑰、RS256、`aud` = client ID、`iss`、到期時間，`app/google_auth.py`），之後發的 JWT 與密碼登入相同。
   - **白名單**：不另外記 Google 帳號（`sub`），Google 帳號的 email = 在職員工的 `employee.email`（全系統唯一、不分大小寫）就能登入，管理員在員工管理填對 email 即可。所以只接受 `email_verified` 為 true、而且歸屬由 Google 管理的 email：Workspace 帳號的 `hd` 要在 `GOOGLE_ALLOWED_DOMAINS` 裡；沒有 `hd` 的一般帳號只接受 `@gmail.com`。
   - 不在白名單、已離職、網域不符一律 401「這個 Google 帳號沒有本系統的登入權限，請聯絡管理員」；token 無效 401、連不上 Google 取公鑰 503。
@@ -114,6 +114,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
   - 寫入：SP 不檢查操作者的分院，由後端在呼叫 SP 前擋。對既有資料的寫入（改客戶、購課、退費、約課、改期、換療程、改狀態、寫治療紀錄）非管理員先查一次，不存在或其他分院一律 404；管理員不先查，不存在時仍由 SP 回原本的錯誤代碼（例如 50101）。建立客戶的 `clinic_visit`、開時段（含批次，整批擋）與改期的治療師必須是自己的分院，否則 403。已由 SP 擋下、不另外檢查的：約課的客戶要屬於時段的分院（50111）、購買紀錄要屬於該客戶（50105、50306）、已預約的時段只能改派給客戶所屬分院的治療師（50212）。
   - 續課率的 `clinic_id` 以客戶的所屬分院篩選（`fn_rebuy_rate` 第 4 個參數），`overall` 與 `by_employee` 都套用。
 - `deps.get_current_employee()`：先讀 `Authorization: Bearer`；`AUTH_MODE=dev` 時，沒帶 token 的請求另外接受 header `X-Dev-Employee-Id`（給 pytest 與 curl；前端一律走登入）。正式環境不可設為 dev。
+  - 驗證 token 時一定要 `aud = employee`（`auth.decode_token` 的 `audience` 是必填參數）；沒有 `aud` 或 `aud` 不符都回 401。預留給之後 LINE LIFF 的客戶 token（`aud = client`）：客戶 token 的 `sub` 是客戶，不能被員工 API 當成 `employee_id`。加上 `aud` 之前簽的 token 會失效，員工重新登入一次即可。
 - 已離職：token 到期前仍有效，但寫入時各 SP 會檢查操作者在職；`GET /auth/me` 也依在職判斷，前端重新整理時就會回到登入頁。
 - 前端：token 存 `localStorage`（`crm.token`），每個請求帶 `Authorization`；任何 API 回 401 就清掉 token、回到登入頁並顯示原因。沒登入時任何網址都顯示登入頁，登入後停留在原本的網址。
 - seed 員工的開發用密碼寫在 `db/seed/seed_mock_data.sql` 開頭（只存 bcrypt hash）。
@@ -334,3 +335,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-07 | Google 登入（步驟 12，尚未啟用）。後端：`app/google_auth.py`（PyJWT 以 Google 公鑰驗證 ID token；白名單規則：`email_verified`、Workspace 的 `hd` 或 `@gmail.com` 要在 `GOOGLE_ALLOWED_DOMAINS`）、`GET /auth/config`、`POST /auth/google`（以 email 查在職員工，`deps.employee_profile_by_email`），設定 `GOOGLE_CLIENT_ID`（留白 = 不啟用）、`GOOGLE_ALLOWED_DOMAINS`（預設 gmail.com）；新增套件 `cryptography`（PyJWT 的 RS256）。pytest 新增 `test_google_login.py` 17 個（自己產生 RSA 金鑰簽 token，不連 Google；共 141 個）。前端：`GoogleLoginButton`（載入 Google Identity Services、畫按鈕），登入頁在有 client ID 時顯示「或」與 Google 按鈕；`AuthProvider` 新增 `loginWithGoogle`；`/auth/google` 的 401 與密碼登入一樣顯示在登入頁、不當成登入過期。瀏覽器實測：沒設定時沒有按鈕、不載入 Google 的程式；暫時填入假的 client ID 時按鈕正常顯示（測完已移除）；密碼登入照常 |
 | 2026-12-08 | 專案統一改名為「自費物理治療預約與客戶管理系統」（原本文件寫「自費物理治療個案管理 CRM」、畫面寫「物理治療個案管理系統」；系統沒有病歷與治療紀錄，「個案管理」容易被誤會成臨床個案管理）。改了網頁標題、登入頁（標題改 level 4 才放得下）、側邊欄（分兩行）、API 標題（`main.py`）、`CLAUDE.md`、`blueprint_revised.md`、`blueprint_review_aws.md`。資料庫名稱 `booking_sys`、localStorage 的 `crm.*` 不變 |
 | 2026-12-09 | 資料庫帳號（步驟 13）：新增 `db/security/setup_logins.sql`（可重複執行，密碼以 sqlcmd 變數傳入）。login `booking_app_api` → user `app_api` → `role_app`：GRANT 後端直接用到的 10 個 view、`fn_rebuy_rate`（`SELECT`）與 14 支 SP（`EXECUTE`），不 GRANT 表格；管理員與員工共用（差別由後端與 SP 擋）。login `booking_client_api` → user `client_api` → `role_client`：先建帳號，做 LIFF 時再授權。user 已存在時 `ALTER USER ... WITH LOGIN` 重新對應（還原到 RDS 後的孤兒 user）。login 名稱帶專案前綴：本機已有其他專案（stock_practice）建立的 `app_api` login。更新 `CLAUDE.md`、`db/schema.md`、`blueprint_revised.md` 權限表、`backend/.env.example`。本機已套用，後端 `.env` 改用 `booking_app_api`，pytest 141 個全過；直接讀 `employee`、`booking` 被拒 |
+| 2026-12-09 | 員工 JWT 加上 `aud = employee`：`auth.create_token` 寫入、`auth.decode_token` 改為必須指定 `audience`，`deps.get_current_employee` 只收員工 token。為之後 LINE LIFF 的客戶 token（`aud = client`）預做區隔，避免客戶 token 的 `sub` 被當成 `employee_id`。舊 token 失效，重新登入即可。pytest 新增 2 個 |
