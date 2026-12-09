@@ -16,3 +16,10 @@ dist/
 # 編輯器
 .vscode/
 .idea/
+
+# 個人規劃與筆記（只留在本機）
+blueprint.md
+blueprint_review_aws.md
+blueprint_revised.md
+note.md
+system_layout.md
