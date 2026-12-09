@@ -232,7 +232,7 @@ token 是 bearer token：誰拿到就能在到期前冒充那位員工，不需�
 
 ## 之後加上客戶帳號（LINE LIFF）
 
-另一個帳號 `booking_client_api`（user `client_api`）目前沒有授權任何物件。做 LIFF 時：
+另一個帳號 `booking_client_api`（user `client_api`）目前授權 `usp_bind_client_line`、`vw_client_booking_check`，`dbo.client` 有 RLS（見下一節）；後端 LIFF API 還沒做。做 LIFF 時：
 
 | | 員工後台 | 客戶（LIFF） |
 |---|---|---|
@@ -240,8 +240,125 @@ token 是 bearer token：誰拿到就能在到期前冒充那位員工，不需�
 | 收哪種 token（`deps.py`） | `aud = employee`（已完成） | `aud = client` |
 | 用哪個資料庫物件（router 的 import） | `app_db` | `client_db` |
 | 資料庫帳號（`.env` → `config.py` → `db.py`） | `booking_app_api` | `booking_client_api` |
-| 資料庫允許做什麼 | 員工用的 view、所有 SP | 客戶專用 view / SP + RLS |
+| 資料庫允許做什麼 | 員工用的 view、所有 SP | 客戶專用 view / SP + RLS（已完成） |
 
 - **網址決定由哪個 router 處理，router 決定用哪個資料庫帳號**：每個 router 檔案只 import 一個 db 物件，寫程式時就固定，不在執行時依身分切換。
 - 網址誰都能打，所以還要看 token 的 `aud`：員工 token 打 `/api/liff/...`、客戶 token 打員工 API，都在 `deps.py` 回 401。
 - `client_db` 查詢時，同一個 batch 先 `sp_set_session_context`（`line_id`，`@read_only = 1`）再查，RLS 依 `SESSION_CONTEXT` 只回這個人的資料。不能分成兩次呼叫：連線從連線池取回時會清掉 session context。
+
+# Row-Level Security（客戶 RLS）
+
+程式：`db/repeatable/rls/rls_client.sql`（2026-12-09）。目的：`client_api` 只看得到**自己**的資料。後端照樣寫 `WHERE line_id = ?`，RLS 是第二層：後端漏寫 WHERE、之後新增的客戶 view，資料庫也只會回本人的。
+
+## function 與 policy 的分工
+
+```sql
+-- function：規則本身（回傳 1 列 = 看得到，0 列 = 看不到）
+CREATE OR ALTER FUNCTION dbo.fn_rls_client(@line_id NVARCHAR(50))
+RETURNS TABLE
+WITH SCHEMABINDING
+AS
+RETURN
+	SELECT 1 AS is_visible
+	WHERE USER_NAME() <> N'client_api'                                 -- 不是客戶帳號 → 放行
+	   OR @line_id = CAST(SESSION_CONTEXT(N'line_id') AS NVARCHAR(50)); -- 客戶 → line_id 要相符
+
+-- policy：把規則掛到哪張表、用哪個欄位當參數、什麼類型
+CREATE SECURITY POLICY dbo.pol_client_line
+ADD FILTER PREDICATE dbo.fn_rls_client(line_id) ON dbo.client
+WITH (STATE = ON);
+```
+
+| | function（`fn_rls_client`） | policy（`pol_client_line`） |
+|---|---|---|
+| 決定什麼 | **看得到 / 看不到的判斷** | **套在哪張表**（`dbo.client`）、**拿哪個欄位傳進去**（`line_id`）、類型（FILTER）、開或關 |
+| 不知道什麼 | 自己掛在哪張表：沒有 `FROM`，只算參數、`USER_NAME()`、`SESSION_CONTEXT` 組成的條件 | 規則的內容 |
+
+- 比喻：function 是門口的檢查規則，policy 是把檢查員派到哪個門口。
+- 用 `line_id` 限制，是 **function 的條件**決定的；`line_id` 這個值從 `client` 的哪一欄來，是 **policy** 決定的。
+- inline function 會被展開成查詢的 WHERE，等於自動在 `dbo.client` 後面加上 `WHERE USER_NAME() <> N'client_api' OR line_id = SESSION_CONTEXT(...)`，用得到 `line_id` 的索引。所以述詞規定要用 inline TVF。
+- 沒有 `FROM` 的 SELECT 是合法的：`SELECT 1 WHERE 條件`，條件成立回 1 列、不成立回 0 列。
+
+| 想改的事 | 改哪裡 |
+|---|---|
+| 判斷條件（多放行某個帳號、改用別的 session key） | function |
+| 掛到另一張表、換輸入欄位、加 BLOCK 述詞、暫時關掉（`STATE = OFF`） | policy |
+
+## 查詢時發生什麼
+
+`client_api` 設定 `line_id = Uaaa` 後查 `vw_client_booking_check`：
+
+| client 列 | 傳進去的 `@line_id` | 不是 client_api？ | 與 SESSION_CONTEXT 相符？ | 結果 |
+|---|---|---|---|---|
+| 陳怡君 | Uaaa | 否 | 是 | 看得到 |
+| 王小明 | Ubbb | 否 | 否 | 濾掉 |
+| 林美玲 | NULL | 否 | UNKNOWN | 濾掉 |
+
+- `app_api`（員工）、`dbo`（部署、seed）在第一個條件就成立，全部看得到。
+- `client_api` 沒設定 `line_id` 時 `SESSION_CONTEXT` 是 NULL，一列都看不到。
+
+## 只鎖 client，booking 是間接的
+
+- RLS 鎖的是 **`client` 的列**，`booking` 本身沒有過濾。
+- `vw_client_booking_check` 用 **INNER JOIN `client`**：別人的 client 列被濾掉，別人的預約就對不上而消失。
+- 所以給 `role_client` 的 view **一律 INNER JOIN `client`**：LEFT JOIN 會留下別人的預約（客戶欄位變 NULL，時間與治療師都看得到），不 join `client` 會看到所有人的。
+- 不掛在 `booking`：`booking` 沒有 `line_id`，要經過 `client_purchased` 才找得到，員工每次查日曆、業績都要多付這個成本。之後「客戶查可預約的空時段」本來就要讓所有人看到，不 join `client` 正好。
+
+## SP 裡一樣會被過濾
+
+- ownership chaining 只跳過**權限**檢查，`USER_NAME()` 仍是呼叫者。`client_api` 呼叫的 SP 讀 `client` 也只看得到自己。
+- `usp_bind_client_line` 綁定前客戶的 `line_id` 還是 NULL，以 `client_api` 執行會一筆都查不到（每次 51404），51406 也檢查不到別人。所以加 `WITH EXECUTE AS OWNER`，以 dbo 執行。
+- 之後 `client_api` 呼叫、需要看整張 `client` 的 SP 都要這樣做。
+
+## WITH SCHEMABINDING
+
+- 把物件和它依賴的結構綁在一起：被綁住的欄位不能 ALTER、表格不能 DROP（沒用到的欄位照常改）。沒加的話修改會成功，等下次查詢才出錯。
+- RLS 規定述詞函式一定要加：安全規則不能因為有人改了欄位而悄悄失效。真正綁住 `client.line_id` 的是 policy（policy 預設也是 SCHEMABINDING，並要求函式也要加）。
+- 代價：
+  - 被 policy 使用的函式不能 ALTER，所以 `rls_client.sql` 每次都「刪 policy → 改函式 → 建 policy」。
+  - migration 要改 `client.line_id` 或 DROP `client` 時，先 `DROP SECURITY POLICY dbo.pol_client_line;`，跑完 `deploy.ps1`（最後一步 `== rls`）會重建。
+- `CLAUDE.md` 規定 function 不加 SCHEMABINDING，RLS 是唯一的例外，所以放在 `repeatable/rls` 而不是 `repeatable/functions`。
+
+## SESSION_CONTEXT
+
+- 每個資料庫連線各自的「鍵 → 值」儲存區，同一個連線上的查詢、view、function、SP 都讀得到。
+
+```sql
+EXEC sp_set_session_context @key = N'line_id', @value = N'Uaaa', @read_only = 1;
+SELECT SESSION_CONTEXT(N'line_id');   -- Uaaa
+```
+
+| 特性 | 說明 |
+|---|---|
+| 範圍 | 只屬於這個連線，別的連線讀不到 |
+| 生命週期 | 連線關閉，或從連線池取回（重置）時清掉 |
+| 沒設定 | NULL，述詞比對不成立 |
+| `@read_only = 1` | 同一個連線不能再改（改了回 15664），SQL injection 也改不掉 |
+| 型別 | `sql_variant`，所以述詞要 `CAST(... AS NVARCHAR(50))` |
+
+- 為什麼要它：述詞的參數只能是表格欄位（由 policy 傳入），「現在是哪位客戶」不是欄位；所有客戶又共用 login `client_api`，從帳號分不出是誰。所以由後端告訴資料庫。
+- 放的是 LINE 的 `line_id`（後端驗證 LINE ID token 後取得），不是 `client_id`：同一個人在各分院有多筆 client，但綁同一個 LINE。
+- 後端一定要在**同一個 batch** 設定再查詢，連線池會把同一個連線輪流給不同請求：
+
+```python
+cursor.execute(
+    "EXEC sp_set_session_context @key = N'line_id', @value = ?, @read_only = 1;"
+    "SELECT ... FROM dbo.vw_client_booking_check WHERE line_id = ?;",
+    line_id, line_id,
+)
+```
+
+- RLS 仍然相信後端給的 `line_id`：它防的是漏寫 WHERE、新 view 忘了篩選、大部分 injection，不防後端把錯的 `line_id` 放進去。
+
+## 怎麼測
+
+用 `EXECUTE AS USER` 模擬帳號（要用能 impersonate 的帳號執行，例如本機 sysadmin）：
+
+```sql
+EXECUTE AS USER = N'client_api';
+EXEC sp_set_session_context @key = N'line_id', @value = N'U7fe8...', @read_only = 1;
+SELECT * FROM dbo.vw_client_booking_check;   -- 只剩這位客戶的
+REVERT;
+```
+
+要測：客戶只看得到自己、沒設定看不到、改 read_only 的值失敗、`app_api` 不受影響（pytest）、綁定 SP 照常運作。
