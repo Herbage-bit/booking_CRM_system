@@ -122,6 +122,7 @@ WHERE employee_id = @employee_id AND started_at >= @resigned_on AND status = N'b
 
 | claim | 內容 | 後端有沒有用 |
 |---|---|---|
+| `aud` | 固定 `employee`（token 是發給誰的） | **有**：`decode_token` 一定要指定 `audience`，`deps.py` 只收 `employee`；預留之後 LIFF 客戶 token 用 `client` |
 | `sub` | `employee_id`（字串） | **有**：`deps.py` 只取這個來認人 |
 | `username` | 登入帳號 | 沒有 |
 | `position_id` | 職位（1 管理員、2 員工） | 沒有 |
@@ -129,7 +130,8 @@ WHERE employee_id = @employee_id AND started_at >= @resigned_on AND status = N'b
 | `iat` | 簽發時間 | 標準欄位 |
 | `exp` | 到期時間（簽發時間 + `JWT_EXPIRE_HOURS`） | 有：`decode_token` 驗證未過期 |
 
-- `decode_token` 只強制要求 `sub`、`exp`。
+- `decode_token` 強制要求 `sub`、`exp`、`aud`，而且 `aud` 要等於呼叫端指定的 `audience`。沒有 `aud` 的舊 token、`aud` 不符的 token 都視為無效。
+- 為什麼要 `aud`：之後客戶（LINE LIFF）也會拿到後端簽的 token，`sub` 是客戶。如果員工 API 不檢查 `aud`，客戶 token 的 `sub`（例如客戶 1）會被當成 `employee_id` 1，也就是管理員。
 - 職位、分院每個請求都重查 `vw_employee_details`，不用 token 裡的值：token 有效期間員工可能轉調、改職位或離職，token 的值會過時。離職的人直接 401。
 
 ## 簽章、不加密
@@ -200,3 +202,46 @@ token 是 bearer token：誰拿到就能在到期前冒充那位員工，不需�
 6. **縮短 `JWT_EXPIRE_HOURS`**：搭配第 4 點或 refresh token，被偷時影響範圍更小。
 7. **改用 httpOnly cookie**（最完整、改動最多）：後端登入時 `Set-Cookie`（`HttpOnly; Secure; SameSite=Strict`），`deps.py` 改讀 cookie，前端拿掉 `localStorage` 與 header。前端與 API 放在同一個網域（例如 CloudFront 把 `/api` 轉給後端）就能用 `SameSite=Strict`，CSRF 問題少很多，也不用處理跨網域 cookie。
 8. **鎖 IP（選配）**：只鎖員工 API，放在 AWS WAF 或 security group。
+
+# 資料庫連線與路由
+
+## 後端用哪個資料庫帳號
+
+- 後端只用**一個**資料庫帳號連線：`backend/.env` 的 `DB_CONNECTION_STRING`（`UID=booking_app_api`）→ `app/config.py` → `app/db.py` 的 `_connect()`。所有請求共用同一個連線池，連登入（`usp_get_employee_login`）也是用這個帳號查。
+- 資料庫不知道「現在是哪個人」。是不是管理員、屬於哪間分院，由後端判斷，再把 `employee_id` 以 `@operator` 傳給 SP。
+- 管理員與員工**共用** `booking_app_api`，差別擋兩次：
+  1. 後端 `deps.get_operator()`：每個請求用 token 的 `sub` 重查 `vw_employee_details`（不用 token 裡的職位與分院），`is_admin`、`clinic_filter` 決定能不能做（403）。
+  2. SP：檢查 `@operator` 在職；管理員專用的 SP 另外檢查 `position_id = 1`。
+- 帳號本身只有 view / function 的 `SELECT` 與 SP 的 `EXECUTE`，沒有任何表格權限（`db/security/setup_logins.sql`）。後端就算被 SQL injection，也讀不到 `password_hash`、無法繞過 SP 改 `booking`。
+
+## main.py 是路由表
+
+- `uvicorn app.main:app` 啟動時，`main.py` **只執行一次**：建立 `app`、加 middleware（CORS）、註冊 exception handler，再用 `app.include_router(router, prefix="/api", dependencies=...)` 把各 router 的路由加進**同一張路由表**。
+- 網址 = `main.py` 給的 prefix + router 自己的 prefix + 路徑，例如 `/api` + `/settlements` + `/day`。
+- `include_router` 不是把請求轉交給另一支程式，而是把 router 檔案裡每條路由（method + 網址 + 處理函式）複製進 `app` 的表；`dependencies` 讓這組路由全部先經過同一個檢查（例如 `get_operator`）。
+- 每個請求**不會重新執行 main.py**，而是 FastAPI 拿 method + 網址去查這張表：
+
+```
+請求 GET /api/settlements/day
+  → uvicorn → middleware（CORS）
+  → 查路由表：settlements.py 的 get_day()（找不到就 404）
+  → 先跑 dependency（get_operator：驗 token、查操作者）
+  → get_day() 呼叫 db.run(...) 查資料庫
+  → 回傳 JSON；途中的錯誤由 main.py 註冊的 exception handler 轉成 {"code", "message"}
+```
+
+## 之後加上客戶帳號（LINE LIFF）
+
+另一個帳號 `booking_client_api`（user `client_api`）目前沒有授權任何物件。做 LIFF 時：
+
+| | 員工後台 | 客戶（LIFF） |
+|---|---|---|
+| 網址（`main.py` 的路由表） | `/api/...` | `/api/liff/...` |
+| 收哪種 token（`deps.py`） | `aud = employee`（已完成） | `aud = client` |
+| 用哪個資料庫物件（router 的 import） | `app_db` | `client_db` |
+| 資料庫帳號（`.env` → `config.py` → `db.py`） | `booking_app_api` | `booking_client_api` |
+| 資料庫允許做什麼 | 員工用的 view、所有 SP | 客戶專用 view / SP + RLS |
+
+- **網址決定由哪個 router 處理，router 決定用哪個資料庫帳號**：每個 router 檔案只 import 一個 db 物件，寫程式時就固定，不在執行時依身分切換。
+- 網址誰都能打，所以還要看 token 的 `aud`：員工 token 打 `/api/liff/...`、客戶 token 打員工 API，都在 `deps.py` 回 401。
+- `client_db` 查詢時，同一個 batch 先 `sp_set_session_context`（`line_id`，`@read_only = 1`）再查，RLS 依 `SESSION_CONTEXT` 只回這個人的資料。不能分成兩次呼叫：連線從連線池取回時會清掉 session context。

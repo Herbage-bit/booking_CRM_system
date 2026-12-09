@@ -35,7 +35,8 @@ def get_current_employee(
 ) -> int:
     token = _bearer_token(authorization)
     if token is not None:
-        claims = auth.decode_token(token)
+        # 只收員工的 token（aud = employee）；之後的客戶 token 拿來打員工 API 一律 401
+        claims = auth.decode_token(token, audience=auth.AUDIENCE_EMPLOYEE)
         if claims is None:
             raise HTTPException(status_code=401, detail=UNAUTHORIZED)
         return int(claims["sub"])
