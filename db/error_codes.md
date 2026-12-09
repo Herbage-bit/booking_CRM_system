@@ -323,8 +323,8 @@ Stored procedure 以 `THROW <代碼>, <訊息>, 1` 回報的自訂錯誤。後�
 | 51402 | 電話不可空白 | `@phone` 為 NULL 或去掉空白後是空字串 | transaction 前 |
 | 51403 | 姓名不可空白 | `@client_name` 為 NULL 或去掉空白後是空字串 | transaction 前 |
 | 51404 | 查無符合的客戶資料，請確認電話與姓名，或洽櫃台 | 營業中的分院找不到電話與姓名都相符的客戶（電話不存在、姓名不符都回這個，避免試出哪些電話是客戶；電話為 NULL 的客戶比對不到） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_phone_clinic_visit` 鎖住這支電話） |
-| 51405 | 這位客戶已綁定其他 LINE 帳號，請洽櫃台 | 相符的客戶資料中，有一筆已綁定不同的 `line_id`（不覆蓋，整筆擋下） | transaction 內 |
-| 51406 | 這個 LINE 帳號已綁定其他客戶，請洽櫃台 | 這個 `line_id` 已綁在電話或姓名不同的客戶上（一個 LINE 帳號只屬於一個人） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_line_id_clinic_visit` 鎖住這個 `line_id`） |
+| 51405 | 您已綁定過其他 LINE 帳號，請洽櫃台 | 相符的客戶資料中，有一筆已綁定不同的 `line_id`（不覆蓋，整筆擋下） | transaction 內 |
+| 51406 | 此 LINE 帳號已被其他使用者綁定，請洽櫃台 | 這個 `line_id` 已綁在電話或姓名不同的客戶上（一個 LINE 帳號只屬於一個人） | transaction 內（`UPDLOCK, HOLDLOCK`，經 `uq_client_line_id_clinic_visit` 鎖住這個 `line_id`） |
 
 檢查順序：51401 → 51402 → 51403 → 51404 → 51405 → 51406
 
