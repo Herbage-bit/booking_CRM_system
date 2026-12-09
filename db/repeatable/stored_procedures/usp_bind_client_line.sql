@@ -8,11 +8,15 @@ GO
 --   電話為 NULL 的客戶不會被比對到：同名同姓時只靠姓名分不出是誰。
 --   全有或全無：任何一筆已綁其他 LINE、或這個 LINE 已綁給別人，就整筆擋下。
 --   已經綁的是同一個 LINE 時不算錯誤；@bound_count 回傳綁定後屬於這個 LINE 的客戶資料筆數。
+--   WITH EXECUTE AS OWNER：由 client_api 呼叫，dbo.client 有 RLS（db/repeatable/rls/rls_client.sql），
+--   以 client_api 執行時只看得到已綁定自己 LINE 的列，綁定前一筆都查不到、51406 也檢查不到別人。
+--   以擁有者（dbo）執行才看得到整張表。SP 內只有參數化的查詢，不會因此多開放其他權限。
 CREATE OR ALTER PROCEDURE dbo.usp_bind_client_line
 	@line_id NVARCHAR(50),
 	@phone NVARCHAR(20),
 	@client_name NVARCHAR(20),
 	@bound_count INT = NULL OUTPUT
+WITH EXECUTE AS OWNER
 AS
 BEGIN
 	SET NOCOUNT ON;
