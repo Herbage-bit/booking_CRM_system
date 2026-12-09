@@ -47,9 +47,10 @@ flowchart TD
 
 |角色|login|user|role|權限|
 |---|---|---|---|---|
-|系統管理員|admin_api|admin_api|admin_api|完整權限|
-|員工|employee_api|employee_api|employee_api|可讀取所有預約與業績；可替任何員工開設時段、約課、取消（櫃台代約）|
-|客戶|client_api|client_api|client_api|僅可Read自己的預約資料|
+|系統管理員、員工|booking_app_api|app_api|role_app|員工後台用到的 view / function（`SELECT`）與 SP（`EXECUTE`）；員工可讀取所有預約與業績、可替任何員工開設時段、約課、取消（櫃台代約）。管理員限定的操作（員工管理）由後端與 SP 檢查職位|
+|客戶|booking_client_api|client_api|role_client|僅可Read自己的預約資料（客戶專用的 view + RLS，做 LIFF 時授權）|
+
+- 建立腳本：`db/security/setup_logins.sql`（密碼以 sqlcmd 變數傳入、不進 git）。login 是整台伺服器共用，名稱帶專案前綴 `booking_`。管理員與員工共用 `app_api`：兩者的差別已由後端與 SP 擋下，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。
 
 
 

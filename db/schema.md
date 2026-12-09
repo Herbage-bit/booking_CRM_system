@@ -277,6 +277,23 @@ stateDiagram-v2
 
 錯誤代碼見 [error_codes.md](error_codes.md)。
 
+## 資料庫帳號與權限
+
+建立腳本：[security/setup_logins.sql](security/setup_logins.sql)（可重複執行；密碼以 sqlcmd 變數傳入，手動執行，`deploy.ps1` 不執行）。
+
+| login | user | role | 誰用 | 權限 |
+|---|---|---|---|---|
+| `booking_app_api` | `app_api` | `role_app` | 員工後台（管理員 + 員工） | 後端直接用到的 view 與 `fn_rebuy_rate` 的 `SELECT`、所有 SP 的 `EXECUTE` |
+| `booking_client_api` | `client_api` | `role_client` | 客戶（LINE LIFF） | 尚未授權；做 LIFF 時另建客戶專用的 view 並加 RLS |
+
+- login 是整台伺服器共用（同一台 SQL Server 上的其他資料庫也看得到），名稱帶專案前綴 `booking_`，避免和其他專案的 login 撞名；user 是資料庫內的名稱，不加前綴。後端連線字串的 `UID` 填 login 名稱。
+- 管理員與員工共用 `app_api`：兩者的差別由後端（`deps.py` 重查職位）與 SP（檢查 `@operator` 的職位）擋，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。
+- 權限只 GRANT 給 role，不直接給 user。
+- 不 GRANT 任何表格：view、function、SP 的擁有者都是 `dbo`，經由 ownership chaining 讀寫底下的表；帳號無法直接讀 `employee.password_hash`，也無法繞過 SP 直接寫 `booking`。
+- 只在 view / SP 內部使用的 function（`fn_get_used_session_count`）不需要授權。
+- `vw_booking_detail` 不可給 `role_client`：含所有客戶的預約、`therapy_record`、`commission_rate`。
+- 資料庫從備份還原到別台伺服器（例如 RDS）後，user 記的 SID 與新 login 不同（孤兒 user），重跑腳本會以 `ALTER USER ... WITH LOGIN` 重新對應。
+
 ## Migration 歷程
 
 | 版本 | 內容 |
