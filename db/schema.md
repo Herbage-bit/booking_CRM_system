@@ -277,6 +277,8 @@ stateDiagram-v2
 | `usp_add_employee` | 新增員工，只限在職的管理員（`@operator` 的 `position_id` = 1）；密碼由後端 bcrypt 雜湊後傳入 `@password_hash`（只檢查格式）。`position_id` 只能是 1 / 2，email 必填並檢查格式，`username`、`email` 全系統不可重複（各自加範圍鎖，順序 username → email），分院存在且未停業，`@employee_id` 回傳新編號 | 已完成 |
 | `usp_settle_daily` | 每日結帳：`@clinic_id`、`@settled_on`、`@short_amount`（0 = 金額無誤），`@settlement_id` 回傳新編號。系統金額由 SP 從 `vw_revenue_detail` 計算（購買 − 退費）；檢查操作者在職、分院存在、結帳日不晚於今天、短少不為負、這天還沒結過（`UPDLOCK, HOLDLOCK` 鎖住該分院該日） | 已完成 |
 | `vw_daily_settlement_details` | 每日結帳紀錄，一間分院一天一列，含分院名稱、結帳員工姓名（`settled_operator_name`）與實收（`actual_amount` = 系統金額 − 短少）。後端以 `WHERE clinic_id = ? ORDER BY settled_on DESC` 查詢 | 已完成 |
+| `usp_bind_client_line` | 客戶在 LINE LIFF 綁定 LINE 帳號：`@line_id`（後端驗證 LINE ID token 後傳入）、`@phone`、`@client_name`，`@bound_count` 回傳屬於這個 LINE 的客戶資料筆數。電話 + 姓名雙重比對，綁定本人在**所有營業中分院**的資料（電話為 NULL 的比對不到）；全有或全無：任一筆已綁其他 LINE（51405）、或這個 LINE 已綁給其他人（51406）就整筆擋下，同一個 LINE 重綁不算錯。客戶本人操作，沒有 `@operator`、不寫 `booking_log`。只授權給 `role_client` | 已完成 |
+| `vw_client_booking_check` | 客戶（LINE LIFF）查自己已預約（`booked`）的課，一筆預約一列：`booking_id`、`line_id`、客戶、時段所在分院、療程名稱、治療師、起訖時間、預約時間。建在 `vw_booking_detail` 上再 join `client` 取 `line_id`；不含 `therapy_record`、`commission_rate`、價格。view 本身含所有客戶，後端一律以 `WHERE line_id = ?` 篩選（本人各分院的預約都查得到），只顯示即將到來的課時另加 `started_at >= 現在`。只授權給 `role_client`（`line_id` 是 LIFF 篩選的依據，員工端的 view 仍不輸出） | 已完成 |
 
 基本資料 view（`vw_*_details`）：base table 不開放讀取，下拉選單與列表一律讀 view。欄位逐一列出、不用 `SELECT *`：view 的欄位在建立時就固定，table 新增欄位不會自動出現；刪除或改名欄位時，重跑 view 會直接報錯，部署時就能發現。table 新增欄位時，要判斷是否加進對應的 view（例如 `line_id`、`password_hash` 刻意不放）。
 
@@ -302,7 +304,7 @@ stateDiagram-v2
 | login | user | role | 誰用 | 權限 |
 |---|---|---|---|---|
 | `booking_app_api` | `app_api` | `role_app` | 員工後台（管理員 + 員工） | 後端直接用到的 view 與 `fn_rebuy_rate` 的 `SELECT`、所有 SP 的 `EXECUTE` |
-| `booking_client_api` | `client_api` | `role_client` | 客戶（LINE LIFF） | 尚未授權；做 LIFF 時另建客戶專用的 view 並加 RLS |
+| `booking_client_api` | `client_api` | `role_client` | 客戶（LINE LIFF） | `vw_client_booking_check`（`SELECT`）、`usp_bind_client_line`（`EXECUTE`）；後端以驗證過的 `line_id` 篩選，之後再加 RLS |
 
 - login 是整台伺服器共用（同一台 SQL Server 上的其他資料庫也看得到），名稱帶專案前綴 `booking_`，避免和其他專案的 login 撞名；user 是資料庫內的名稱，不加前綴。後端連線字串的 `UID` 填 login 名稱。
 - 管理員與員工共用 `app_api`：兩者的差別由後端（`deps.py` 重查職位）與 SP（檢查 `@operator` 的職位）擋，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。

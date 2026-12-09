@@ -48,7 +48,7 @@ flowchart TD
 |角色|login|user|role|權限|
 |---|---|---|---|---|
 |系統管理員、員工|booking_app_api|app_api|role_app|員工後台用到的 view / function（`SELECT`）與 SP（`EXECUTE`）；員工可讀取所有預約與業績、可替任何員工開設時段、約課、取消（櫃台代約）。管理員限定的操作（員工管理）由後端與 SP 檢查職位|
-|客戶|booking_client_api|client_api|role_client|僅可Read自己的預約資料（客戶專用的 view + RLS，做 LIFF 時授權）|
+|客戶|booking_client_api|client_api|role_client|綁定 LINE 帳號（`usp_bind_client_line`）；查自己已預約的課（`vw_client_booking_check`，後端以 `line_id` 篩選，之後加 RLS）|
 
 - 建立腳本：`db/security/setup_logins.sql`（密碼以 sqlcmd 變數傳入、不進 git）。login 是整台伺服器共用，名稱帶專案前綴 `booking_`。管理員與員工共用 `app_api`：兩者的差別已由後端與 SP 擋下，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。
 
@@ -291,6 +291,7 @@ daily_settlement{
      - 營收歸屬分院：~~新增 `client_purchased.clinic_id`~~ 不需要了。V011 起客戶依分院隔離、所屬分院不能改，購買的分院就是 `client.clinic_visit`，營收直接以它歸屬。
      - 退費金額：~~新增 `client_purchased.refund_amount`~~ 不需要了。退費規則簡化為一律全額退，`usp_refund` 只讓一堂都還沒上過的購買退費（50805），退費金額就是售價。
    - `vw_daily_settlement_details`：每日結帳紀錄，「一間分院一天一列」，含分院名稱、結帳員工姓名與實收（系統金額 − 短少）。當天的明細與合計不另開 view：明細讀 `vw_client_purchased`、合計讀 `vw_revenue_detail` ✅ 已完成
+   - `vw_client_booking_check`：客戶（LINE LIFF）查自己已預約的課，「一筆預約一列」，建在 `vw_booking_detail` 上再 join `client` 取 `line_id`；只放日期時間、分院（時段所在分院）、療程名稱、治療師與 `booking_id`，不含治療紀錄、抽成、價格。後端一律以 `WHERE line_id = ?` 篩選，只授權給 `role_client` ✅ 已完成（DB；後端 LIFF API 與前端待做）
    - 判斷原則：參數只用來篩選結果就用 view；SP 與報表要共用的規則，或參數會影響計算過程（例如業績的日期區間），才用 function。
    - 含商業規則的計算以 inline table-valued function 撰寫，規則只在 DB 定義一次，SP 與報表共用：
      1. fn_get_used_session_count: 某筆購買紀錄的已用堂數（booked、completed 扣堂；no_show、canceled 不扣），`vw_client_purchased` 以此計算剩餘堂數 ✅ 已完成
@@ -324,6 +325,11 @@ daily_settlement{
       - 不以「開放讀取 `employee` + RLS」取代：登入時還不知道使用者是誰，RLS 沒有依據可以篩選；而且 `password_hash` 是欄位的問題，RLS 只能篩選資料列
    - 每日結帳
    1. usp_settle_daily: 結帳（`@clinic_id`、`@settled_on`、`@short_amount`：0 = 金額無誤，> 0 = 短少）。系統金額由 SP 從 `vw_revenue_detail` 計算（購買 − 退費），不由外部傳入；檢查操作者在職、分院存在、結帳日不晚於今天、短少不為負、這間分院這一天還沒結過（`UPDLOCK, HOLDLOCK` 鎖住該日，兩人同時結帳時後到的被擋下）✅ 已完成
+   - 客戶（LINE LIFF）
+   1. usp_bind_client_line: 綁定 LINE 帳號（`@line_id`、`@phone`、`@client_name`）。電話 + 姓名雙重比對，綁定本人在所有營業中分院的客戶資料；電話為 NULL 的客戶比對不到（同名同姓分不出來，要先請櫃台補電話）。已綁其他 LINE 不覆蓋（請櫃台解除），一個 LINE 只能綁一個人；同一個 LINE 重綁不算錯 ✅ 已完成（DB；後端 LIFF API 與前端待做）
+      - `@line_id` 由後端驗證 LINE ID token 後取得，不是客戶輸入的值；客戶本人操作，沒有 `@operator`、不寫 `booking_log`，唯一授權給 `role_client` 的物件
+      - 風險：知道某位客戶電話與姓名的人（例如家人）可以先把自己的 LINE 綁上去；之後要更嚴格時改為「電話 + 櫃台提供的驗證碼」
+      - 待做：櫃台解除綁定的 SP（客戶換 LINE 帳號、或綁錯時）
    - 管理員後台：員工管理（只限 `position_id` = 1 的管理員操作）⬜ 待辦
    1. usp_add_employee: 新增員工；密碼由後端雜湊後傳入 hash，不傳明碼（SP 只檢查是 bcrypt 格式）。檢查操作者是在職的管理員、`position_id` 只能是 1 / 2、email 必填並檢查格式、`username` 與 `email` 全系統不重複（各自在唯一索引上加範圍鎖，順序 username → email）、分院存在且未停業、到職日不早於出生日 ✅ 已完成（DB；後端 API 與前端待做）
    2. usp_update_employee: 修改員工資料、轉調分院、登記離職日，整筆覆蓋（`@resigned_on` 傳 NULL = 撤銷離職）。轉調只影響之後新開的時段（已開的時段分院不變，見「分院歸屬」）✅ 已完成（DB；後端 API 與前端待做）
@@ -439,7 +445,7 @@ API-.->|MessageAPI: 推播通知|server-.->user
 
 - **預約提醒**：由 **EventBridge Scheduler** 每天 18:00 觸發後端，查詢隔天的預約，透過 Line MessageAPI 推播提醒給客戶。
 - **查詢預約**：客戶在 Line 中開啟 LIFF 頁面，以 Line 登入後，後端驗證身分，以 `client_api` 權限查詢該客戶自己的預約。
-- **帳號綁定**：客戶第一次使用時，在 LIFF 輸入手機號碼與櫃台提供的驗證碼，完成 `client.line_id` 綁定。
+- **帳號綁定**：客戶第一次使用時，在 LIFF 輸入電話與姓名，雙重比對後完成 `client.line_id` 綁定（`usp_bind_client_line`，本人在各分院的資料一次綁定）。原規劃的「櫃台提供的驗證碼」先不做，之後需要更嚴格時再加。
 - LIFF 與 Line webhook 都需要 HTTPS，由 CloudFront 提供。
 
 #### 2. AI agent：以自然語言協助購課、約課、銷課
