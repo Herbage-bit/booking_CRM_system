@@ -80,6 +80,12 @@ sequenceDiagram
   - 讀取：授予 view / function 的 `SELECT`，不開放 base table（避免讀到 `password_hash` 等欄位）；登入驗證另以 stored procedure 處理。
 - 員工密碼以 bcrypt 雜湊後存入 `employee.password_hash`，不儲存明碼。
 
+**token 的存放與限制**（分析與比較見 `note.md` 的「JWT」）
+- 前端把 JWT 存在 `localStorage`，每次請求放進 `Authorization: Bearer`；有效 8 小時（`JWT_EXPIRE_HOURS`）。JWT 只有簽章、不加密，因此只放 `employee_id`、帳號、職位、分院，不放個資。
+- 後端只信任 token 的 `employee_id`，職位、分院、是否離職每次請求重查資料庫：轉調立即生效，離職立即失效。
+- 防護：React 預設跳脫輸出（不使用 `dangerouslySetInnerHTML`）防 XSS；token 不放 cookie，所以沒有 CSRF 問題；正式環境只走 HTTPS。
+- 已知限制：登出、重設密碼不會讓已發出的 token 失效（到期前仍可使用）；`localStorage` 遇到 XSS 時 token 可被讀走。改進項目列在「7. 範圍分級」。
+
 #### 3. 每日固定時段自動備份資料庫
 使用 RDS 自動備份（每日備份時段設定在台北凌晨 3:00，保留 7 天），展示前另外建立手動 Snapshot。本機資料庫以 `.bak` 上傳 S3 後，以 RDS 原生還原功能搬上雲端。
 
@@ -340,6 +346,8 @@ API-.->|MessageAPI: 推播通知|server-.->user
 - **資料庫**：**RDS for SQL Server（Express）**，放在 private subnet、不對外開放，啟用儲存加密與每日自動備份。
 - **映像檔**：後端 Docker image 存放於 **ECR**。
 - **機密與監控**：密碼、金鑰存放於 **SSM Parameter Store**；日誌與告警使用 **CloudWatch**；以 **AWS Budgets** 監控花費。
+- **網頁安全標頭**：由 CloudFront（response headers policy）加上 **Content-Security-Policy**，只允許載入自己網域與 Google 登入的 script，降低 XSS 風險；不需改程式。選配：**AWS WAF** 的 IP 白名單，只限員工 API、只允許各分院的固定 IP（客戶的 LINE LIFF 不能鎖）。
+- 前端與 API 共用同一個網域，之後若把 token 改存 httpOnly cookie，可以直接設 `SameSite=Strict`，不必處理跨網域 cookie 與大部分 CSRF 問題。
 - **區域**：東京 `ap-northeast-1`(但現在帳號好像不能改?)。
 
 三個方案的差別在於**後端 FastAPI 容器跑在哪裡**。
@@ -404,8 +412,8 @@ API-.->|MessageAPI: 推播通知|server-.->user
 | 等級 | 項目 |
 |---|---|
 | **必做** | 日曆預約、開設時段 / 買課 / 約課 / 報到 / 取消、業績報表、權限管理、Docker 化、部署上 AWS、每日自動備份 |
-| **應做** | CI/CD（GitHub Actions）、CloudWatch 監控、AWS Budgets |
-| **加分** | Line MessageAPI 預約提醒、Line LIFF 查詢預約、AI agent |
+| **應做** | CI/CD（GitHub Actions）、CloudWatch 監控、AWS Budgets、CloudFront 加 Content-Security-Policy、token 可作廢（`employee` 加版本號，登出 / 重設密碼時 +1，後端比對不同就 401）、閒置自動登出 |
+| **加分** | Line MessageAPI 預約提醒、Line LIFF 查詢預約、AI agent、token 改存 httpOnly cookie（`Secure`、`SameSite=Strict`）、AWS WAF 鎖員工 API 的 IP |
 ---
 ### 8. 加分項
 
