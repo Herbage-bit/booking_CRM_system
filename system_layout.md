@@ -159,6 +159,9 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | GET | `/reports/performance` | `vw_employee_performance_detail` | `?from&to`（必填，前含後不含，最多 366 天）、`clinic_id`、`employee_id`、`group_by=employee\|clinic\|therapy\|day`；回傳每組堂數、營收、抽成與合計。分組欄位只從後端的白名單組 SQL | ✅
 | GET | `/reports/revenue` | `vw_revenue_detail` | 分院營收（實收）：`?from&to`（必填，前含後不含，最多 366 天）、`clinic_id`、`group_by=clinic\|therapy\|month`；回傳每組銷售額、退費（負數）、淨營收、購買與退費筆數與合計。分組欄位只從白名單組 SQL | ✅
 | GET | `/reports/rebuy-rate` | `fn_rebuy_rate` | `?before&employee_id&therapy_list_id&clinic_id`；`clinic_id` 只算這間分院的客戶；不帶 employee_id 時另外回傳 `by_employee`（每位治療師，`CROSS APPLY fn_rebuy_rate`；`clinic_id` 另外篩治療師目前的分院） | ✅
+| GET | `/settlements/day` | `vw_client_purchased`、`vw_revenue_detail`、`vw_daily_settlement_details` | 每日結帳：`?on`（日期，必填）`&clinic_id`（管理員必填，其他人是自己的分院）。回傳當天的購買與退費明細 `items`（退費記負數，認列在退費時間）、合計 `total`（`sales`、`refunds`、`net`，與營收報表同一套規則）、結帳紀錄 `settlement`（還沒結帳為 null） | ✅
+| GET | `/settlements` | `vw_daily_settlement_details` | 結帳紀錄，新到舊：`?clinic_id&from&to`（結帳日，前含後不含）`&limit`（預設 90） | ✅
+| POST | `/settlements` | `usp_settle_daily` | 結帳：`clinic_id`、`settled_on`、`short_amount`（0 = 金額無誤，> 0 = 短少）；系統金額由 SP 計算。一天只能結一次（51305）、不能結今天以後（51303）；非管理員只能結自己的分院（403）；回 201 與結帳紀錄 | ✅
 
 ---
 
@@ -193,7 +196,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 
 ### 5-3. 客戶
 
-- 側邊欄「客戶」展開成「客戶列表」（`/clients`，客戶頁也歸在這裡）、「療程管理」（`/purchases`）與「治療紀錄」（`/therapy-records`）。
+- 側邊欄「客戶」展開成「客戶列表」（`/clients`，客戶頁也歸在這裡）、「療程管理」（`/purchases`）與「治療紀錄」（`/therapy-records`）。「每日結帳」（`/settlements`）是獨立的選單項目，見 5-6。
 - 客戶列表、客戶頁、療程管理、治療紀錄與報表頁包在 `LargeUI` 裡（`App.tsx` 的路由）：字級 14 → 16、標籤 15，按鈕、輸入框、表格等元件預設 large；在這兩頁開的對話框、抽屜也一起放大，日曆頁不受影響。各頁不寫死 small / middle，大小由 `LargeUI` 決定。
 - **病歷號 = `client_id`**：建檔時由資料庫編號、之後不變，不另開欄位。`IDENTITY` 遇到 rollback 會跳號，所以病歷號可能不連續；同一個人在別的分院重新建檔會是另一個病歷號（客戶依分院隔離）。之後若要有格式的病歷號（例如分院代碼 + 流水號）再另加欄位。
 - 列表（`/clients`）：只列頂端選的分院的客戶（客戶依分院隔離），搜尋姓名、電話、email 或病歷號（輸入停 300ms 才查），依病歷號小到大，最多 100 筆；顯示病歷號、性別、年齡、初診日、LINE 綁定狀態。點一列進客戶頁。新增客戶的分院 = 目前分院。
@@ -211,6 +214,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
   - 上方是客戶的病歷號、性別、年齡、初診日，右上角「客戶資料」回客戶頁。
   - 下方每一堂完課一張卡片（新到舊）：時間、治療師、療程（在別的分院上的課另外標分院）、已填寫 / 未填寫標籤，以及完整紀錄。可切換「全部」「未填寫」，標題列顯示共幾堂、幾堂未填寫。
   - 寫法同詳情抽屜（共用 `TherapyRecord`），差別是輸入框先收起來，按「寫紀錄」或「補充紀錄」才打開、可取消，避免一頁很多個輸入框。
+  - 治療紀錄頁右上角「新增治療紀錄」：畫面中間跳出對話框（`NewTherapyRecordModal`），依序選客戶（這間分院）、治療日期（只列已完成的課，新到舊，標已填寫 / 未填寫），再寫紀錄；那堂課已有紀錄時一併顯示，新寫的接在後面（同 `TherapyRecord`）。存檔後關閉對話框。不需要新的 API。
 
 ### 5-4. 員工管理
 
@@ -226,6 +230,15 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 - 分院營收：期間（預設本月，快速選本月 / 上月 / 近 3 個月 / 今年，最多 366 天）、分院篩選；依分院 / 療程 / 月份分組。上方三個數字是淨營收、銷售額（筆數）、退費（筆數）；長條圖一次只畫一個指標（淨營收、銷售額、退費，退費畫成正的金額），依月份分組時補上沒有異動的月份；下方表格列出每組購買筆數、銷售額、退費筆數、退費、淨營收。
 - 續課率：截止日（當天也算）、療程、分院（只算這間分院的客戶，並只列這間分院的治療師）篩選。上方是整體續課率、續課客戶數、有效購買的客戶數；橫條圖是各治療師的續課率（沒有客戶的治療師只出現在表格），0% 留 2px 短條標出「是 0，不是沒資料」。
 - 圖表：單一系列用藍色 `#257de0`，格線與軸線用淺灰；軸與數字標籤 14px；文字不用系列色；滑鼠移上去顯示數字。
+
+### 5-6. 每日結帳
+
+- 側邊欄「每日結帳」（`/settlements`），包在 `LargeUI` 裡；分院是頂端列選的分院（客戶的所屬分院，同營收）。
+- 上方：日期（預設今天，不能選未來，「今天」按鈕跳回今天）；三個數字是購買（筆數）、退費（筆數）、應收金額（購買 − 退費）。只算購買與退費，不算完課。
+- 還沒結帳：「確認金額無誤」（再確認一次）存短少 0；「金額不符」跳出輸入框填少了多少錢（至少 1 元，顯示實收），送出後存起來。一天只能結一次，結過不能改。
+- 已結帳：顯示金額無誤（綠）或短少金額與實收（紅）、結帳時間與結帳人。結帳後當天又有購買或退費時，另外提醒目前應收與結帳時的金額不同（系統金額記的是結帳當下的金額）。
+- 中間是當天的收款明細：時間、類型（購買 / 退費）、客戶、療程、金額（退費為負數）、經手人。
+- 下方「結帳紀錄」列出這間分院的結帳（新到舊）：日期、系統金額、短少、實收、結果、結帳人、結帳時間；點一列切到那一天。
 
 ---
 
@@ -248,6 +261,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | 11 | 員工管理（只限管理員）：員工列表、新增（設定初始密碼）、編輯（轉調分院、登記離職）、重設密碼 | ✅ |
 | 12 | Google 登入（白名單 = 員工 email），`GOOGLE_CLIENT_ID` 留白時不啟用 | ✅（尚未啟用） |
 | 13 | 資料庫帳號：login `booking_app_api` / user `app_api`（員工後台，只授權後端用到的 view / function / SP）、login `booking_client_api` / user `client_api`（LIFF，尚未授權）；後端改用 `booking_app_api` 連線 | ✅（本機；AWS 部署時再建） |
+| 14 | 新增治療紀錄對話框（治療紀錄頁）；每日結帳（DB V013：`daily_settlement`、`usp_settle_daily`、`vw_daily_settlement_details`） | ✅ |
 
 ### 本機啟動
 
@@ -334,3 +348,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-07 | Google 登入（步驟 12，尚未啟用）。後端：`app/google_auth.py`（PyJWT 以 Google 公鑰驗證 ID token；白名單規則：`email_verified`、Workspace 的 `hd` 或 `@gmail.com` 要在 `GOOGLE_ALLOWED_DOMAINS`）、`GET /auth/config`、`POST /auth/google`（以 email 查在職員工，`deps.employee_profile_by_email`），設定 `GOOGLE_CLIENT_ID`（留白 = 不啟用）、`GOOGLE_ALLOWED_DOMAINS`（預設 gmail.com）；新增套件 `cryptography`（PyJWT 的 RS256）。pytest 新增 `test_google_login.py` 17 個（自己產生 RSA 金鑰簽 token，不連 Google；共 141 個）。前端：`GoogleLoginButton`（載入 Google Identity Services、畫按鈕），登入頁在有 client ID 時顯示「或」與 Google 按鈕；`AuthProvider` 新增 `loginWithGoogle`；`/auth/google` 的 401 與密碼登入一樣顯示在登入頁、不當成登入過期。瀏覽器實測：沒設定時沒有按鈕、不載入 Google 的程式；暫時填入假的 client ID 時按鈕正常顯示（測完已移除）；密碼登入照常 |
 | 2026-12-08 | 專案統一改名為「自費物理治療預約與客戶管理系統」（原本文件寫「自費物理治療個案管理 CRM」、畫面寫「物理治療個案管理系統」；系統沒有病歷與治療紀錄，「個案管理」容易被誤會成臨床個案管理）。改了網頁標題、登入頁（標題改 level 4 才放得下）、側邊欄（分兩行）、API 標題（`main.py`）、`CLAUDE.md`、`blueprint_revised.md`、`blueprint_review_aws.md`。資料庫名稱 `booking_sys`、localStorage 的 `crm.*` 不變 |
 | 2026-12-09 | 資料庫帳號（步驟 13）：新增 `db/security/setup_logins.sql`（可重複執行，密碼以 sqlcmd 變數傳入）。login `booking_app_api` → user `app_api` → `role_app`：GRANT 後端直接用到的 10 個 view、`fn_rebuy_rate`（`SELECT`）與 14 支 SP（`EXECUTE`），不 GRANT 表格；管理員與員工共用（差別由後端與 SP 擋）。login `booking_client_api` → user `client_api` → `role_client`：先建帳號，做 LIFF 時再授權。user 已存在時 `ALTER USER ... WITH LOGIN` 重新對應（還原到 RDS 後的孤兒 user）。login 名稱帶專案前綴：本機已有其他專案（stock_practice）建立的 `app_api` login。更新 `CLAUDE.md`、`db/schema.md`、`blueprint_revised.md` 權限表、`backend/.env.example`。本機已套用，後端 `.env` 改用 `booking_app_api`，pytest 141 個全過；直接讀 `employee`、`booking` 被拒 |
+| 2026-12-09 | 新增治療紀錄與每日結帳（步驟 14）。治療紀錄頁加「新增治療紀錄」按鈕：對話框內選客戶、選已完成的課、寫紀錄，沿用既有 API（`TherapyRecord` 多一個 `onSaved`）。每日結帳：DB V013 新增 `daily_settlement`（一間分院一天一筆，`uq_daily_settlement_clinic_id_settled_on`；`short_amount` 0 = 無誤）、`usp_settle_daily`（系統金額 = 當天購買 − 退費，由 SP 從 `vw_revenue_detail` 算；錯誤代碼 513xx）、`vw_daily_settlement_details`；`setup_logins.sql` 加上兩者的 GRANT。後端：新增 `settlements` router（`GET /settlements/day`、`GET /settlements`、`POST /settlements`），51301 對應 403；pytest 新增 7 個（共 148 個）。前端：新增「每日結帳」頁（`/settlements`）。瀏覽器實測新增治療紀錄的選單與輸入框（未存檔）、金額不符與確認無誤兩種結帳 |

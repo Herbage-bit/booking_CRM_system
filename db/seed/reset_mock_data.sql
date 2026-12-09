@@ -16,6 +16,7 @@ SET XACT_ABORT ON;
 BEGIN TRAN;
 
 -- 依 FK 由子到父刪除
+DELETE dbo.daily_settlement;
 DELETE dbo.booking_log;
 DELETE dbo.booking;
 DELETE dbo.client_purchased;
@@ -30,7 +31,7 @@ COMMIT;
 -- 重設 identity。只處理曾經有過資料的表格：從沒寫入過的表格 RESEED 0 之後，下一筆會是 0 而不是 1
 DECLARE @tables TABLE (name SYSNAME NOT NULL);
 INSERT @tables (name) VALUES
-	(N'booking_log'), (N'booking'), (N'client_purchased'), (N'client'),
+	(N'daily_settlement'), (N'booking_log'), (N'booking'), (N'client_purchased'), (N'client'),
 	(N'employee'), (N'therapy_list'), (N'position'), (N'clinic');
 
 DECLARE @name SYSNAME, @sql NVARCHAR(400);
