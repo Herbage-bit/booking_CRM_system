@@ -1,2 +1,202 @@
-1. 如果我有購買網域，還需要cloudfront嗎?
-2. 
+# 鎖的順序與用途
+
+## 順序
+
+同一個 transaction 要鎖多張表時，一律：
+
+**`employee` → `booking` → `client_purchased` → `client`**
+
+每支 SP 都照同一個方向拿鎖，就不會出現「A 拿著 X 等 Y、B 拿著 Y 等 X」的 deadlock。
+只讀、不加鎖提示的讀取（S 鎖，讀完就放）不算在順序裡。
+
+## 兩種鎖
+
+| 寫法 | 鎖住什麼 | 用途 |
+|---|---|---|
+| `WITH (UPDLOCK)` | 已存在的那一列 | 讀完之後要改它，先佔住，讓同一列的操作排隊（後到的等前面 COMMIT 再讀） |
+| `WITH (UPDLOCK, HOLDLOCK)` | 查詢條件的「範圍」（包含還不存在的列） | 檢查「沒有重複 / 沒有重疊」再寫入，避免兩個請求同時查到「沒有」然後都寫進去 |
+
+HOLDLOCK 靠索引只鎖查詢到的範圍，不是整張表，所以查詢條件要有對應的索引；但實際走不走索引由優化器決定（見下方「索引」）。
+
+## 各表的鎖
+
+### 1. employee（最先鎖）
+
+- **目的**：員工的離職日、分院在改的時候，其他要用到這位治療師的操作要等改完再讀。
+- **情境**：管理員登記治療師 A 離職（`usp_update_employee` 鎖 A），同時櫃台把某個已預約的時段改派給 A（`usp_reschedule_booking` 也先鎖 A）。改派會等離職登記 COMMIT 後才讀，讀到新的離職日，回 50205 擋下；不鎖的話會讀到舊值，改派成功、時段落在離職的治療師身上。
+- **範圍鎖**：`usp_add_employee` 檢查 `username`、`email` 不重複（順序 username → email）；`usp_update_employee` 檢查 email。情境：兩個管理員同時用同一個帳號建檔，沒有範圍鎖兩邊都會通過檢查。
+
+### 2. booking
+
+- **目的（列鎖）**：同一個時段一次只讓一個操作改。
+- **情境**：兩位客戶同時預約同一個 pending 時段（`usp_booking_client`），後到的等前面 COMMIT，再讀到 status 已是 booked → 50102。其他如改狀態（`usp_change_status`）、改派（`usp_reschedule_booking`）、換購買紀錄（`usp_change_booking_purchase`）、補寫治療紀錄（`usp_save_therapy_record`）也都先鎖時段。
+- **目的（範圍鎖）**：檢查治療師時段不重疊。
+- **情境**：同一位治療師被兩個人同時開 10:00–11:00 的時段（`usp_create_booking`、`usp_reschedule_booking`），範圍鎖讓後到的看到前一筆 → 50005。
+- **離職登記也鎖 booking 範圍**：`usp_update_employee` 鎖「這位治療師、離職日之後」的時段。客戶預約時只用 S 鎖讀員工，跟離職登記在員工那列的 U 鎖相容、擋不住，所以要靠 booking 的範圍鎖擋住同時進來的預約。
+
+### 3. client_purchased
+
+- **目的**：同一筆購買紀錄的扣堂依序執行，堂數不會超用；退費時不會同時有人用它預約。
+- **情境**：10 堂的課程只剩 1 堂，客戶在手機和櫃台同時各預約一次。兩個 `usp_booking_client` 都鎖同一筆購買紀錄，後到的重算已用堂數 → 50107。退費（`usp_refund`）也鎖這筆，退費和預約不會同時通過。
+
+### 4. client（最後鎖）
+
+- **目的（列鎖）**：同一位客戶的預約依序執行，檢查客戶自己的時段不重疊。
+- **情境**：客戶有兩筆購買紀錄，同時用兩筆各預約一個同時間、不同治療師的時段。只鎖購買紀錄的話兩邊鎖到不同列、互不阻擋；再鎖客戶這一列，後到的就會看到前一筆 → 50109。
+- **目的（範圍鎖）**：同分院內電話、email 不重複（`usp_add_client`、`usp_update_client`，經 `uq_client_phone_clinic_visit`、`uq_client_email_clinic_visit` 只鎖該號碼 + 分院）。
+- **情境**：兩個櫃台同時幫同一個人建檔，沒有範圍鎖會建出兩筆一樣電話的客戶。
+
+# 索引
+
+## Clustered 與 nonclustered
+
+| | Clustered | Nonclustered |
+|---|---|---|
+| 是什麼 | 表格本身，整列資料依 key 排序存放 | 另存一份排好序的清單 |
+| 最底層存什麼 | 完整的一列 | 索引欄位 + clustered key（當「頁碼」指回那一列） |
+| 一張表幾個 | 1 個 | 很多個 |
+| 本專案 | 各表 PK（`INT/BIGINT IDENTITY`） | 其他 `uq_*`、`ix_*` |
+
+- 查 nonclustered 索引時，需要的欄位不在索引裡，就要拿 clustered key 回頭讀整列（**key lookup**）。要回頭讀的列太多，優化器會改成直接掃整張表。
+- `INCLUDE (...)` 可以把額外欄位放進索引最底層，不用回頭讀（覆蓋索引）。
+- Clustered key 選 IDENTITY：遞增（新資料加在最後，不會插進中間）、短（會複製進每個 nonclustered 索引）、不會變。
+
+## HOLDLOCK 與索引
+
+- 鎖加在索引的 key（一整列）上，沒有只鎖某一欄的鎖。
+- `HOLDLOCK` 沿著查詢實際走的索引，鎖住符合條件的整段：段內現有的列 + 列與列之間的空隙 + 下一個 key（封住最後一段空隙）。鎖的模式是 `RangeS-U`，留到 transaction 結束。
+- 範圍只能由索引欄位決定。不在索引裡的條件（例如 `status`）不能縮小範圍，只能讀到後再篩。
+- key lookup 回頭讀到的列，在 clustered index 上也會加 `U` 鎖。
+- 別人的寫入只要在**任何一個索引**裡碰到這一段就要等；一般讀取（S 鎖）不受影響。
+- 沒有合適的索引 → 只能掃整張表 → 等於鎖整張表。結果仍正確，只是不相關的操作也要排隊。
+- 查詢沒有執行（例如 `IF @phone IS NOT NULL AND ...`，電話是 NULL）就沒有鎖；filtered index 不收 NULL，本來也沒東西可鎖。
+
+**實測（2026-12-08，本機 672 列 booking）**：`usp_update_employee` 的離職檢查
+
+```sql
+WHERE employee_id = @employee_id AND started_at >= @resigned_on AND status = N'booked'
+```
+
+| 情況 | 鎖 |
+|---|---|
+| 強制走 `ix_booking_employee_id_started_at` | 索引上 5 個 `RangeS-U`（範圍內 4 列 + 下一個 key）、`pk_booking` 上 4 個 `U`（回頭讀 `status`） |
+| 照原本寫法（優化器自己選） | `pk_booking` 上 673 個 `RangeS-U` = 整張表 |
+
+表小時優化器覺得掃整張表比較便宜，就沒走索引。改善方式：把索引改成 `INCLUDE (ended_at, status)` 的覆蓋索引，或在 SP 加 `INDEX(...)` 提示。
+
+## 和鎖有關的索引
+
+| 索引 | 用到它的範圍鎖 |
+|---|---|
+| `uq_employee_username` | `usp_add_employee` 檢查帳號 |
+| `uq_employee_email` | 新增、修改員工時檢查 email |
+| `uq_client_phone_clinic_visit` | 建檔、修改客戶時檢查電話（V008 就是為了這個鎖而建：原本沒索引，鎖整張 client，造成所有預約要等、兩個 `usp_update_client` 會 deadlock） |
+| `uq_client_email_clinic_visit` | 建檔、修改客戶時檢查 email |
+| `ix_booking_employee_id_started_at` | 治療師時段重疊（50005）、登記離職（51115） |
+
+只鎖單一列的 `UPDLOCK` 用主鍵：`pk_employee`、`pk_booking`、`pk_client_purchased`、`pk_client`。
+
+## FK 索引
+
+- SQL Server 不會自動幫 FK 欄位建索引，沒有索引 FK 也能運作。
+- FK 索引只在兩種情況有用：刪除或修改父表的主鍵（本專案不刪資料，用不到）、從父表查子表的查詢。
+- 目前沒有對應查詢的：`ix_employee_position_id`、`ix_client_position_id`（只有三種值，優化器很少用）、`ix_booking_log_operator`、`ix_booking_log_employee_id`、`ix_booking_log_clinic_id`、`ix_client_purchased_purchased_operator`、`ix_client_purchased_refund_operator`。
+
+## 索引不是越多越好
+
+1. **寫入變慢**：INSERT、DELETE 要寫每個索引；UPDATE 改到索引欄位，該索引要刪舊插新。`booking_log` 有 6 個索引，每筆 log 寫 6 個地方。
+2. **鎖變多**：每個索引的那一筆都要加 X 鎖；插入要在每個索引確認沒撞到別人的範圍鎖；從不同索引碰同一列可能 deadlock。
+3. **佔空間與記憶體**：每個索引都附帶 clustered key；buffer pool 能放的資料變少；備份變大。
+4. **不一定會被用**：選擇性低（`position_id`）、資料量小、和別的索引重複（有 `(employee_id, started_at)` 就不需要只有 `employee_id` 的索引）。
+5. **維護成本**：統計資訊、碎片整理、優化器評估時間，以及 migration 與文件。
+
+**建索引前先確認符合其中一項**：保證唯一、有明確常用的查詢、讓範圍鎖只鎖一小段。
+
+**檢查索引有沒有在用**：`sys.dm_db_index_usage_stats` 的 `user_seeks`、`user_scans`（讀取用到）對比 `user_updates`（寫入維護）。重啟後歸零，要看長期數字。
+
+# JWT
+
+## token 裡帶的資料
+
+在 `backend/app/auth.py` 的 `create_token` 決定（`claims` 這個 dict）；密碼登入與 Google 登入都走這裡，資料來源是 `vw_employee_details` 查到的員工。
+
+| claim | 內容 | 後端有沒有用 |
+|---|---|---|
+| `sub` | `employee_id`（字串） | **有**：`deps.py` 只取這個來認人 |
+| `username` | 登入帳號 | 沒有 |
+| `position_id` | 職位（1 管理員、2 員工） | 沒有 |
+| `clinic_id` | 所屬分院 | 沒有 |
+| `iat` | 簽發時間 | 標準欄位 |
+| `exp` | 到期時間（簽發時間 + `JWT_EXPIRE_HOURS`） | 有：`decode_token` 驗證未過期 |
+
+- `decode_token` 只強制要求 `sub`、`exp`。
+- 職位、分院每個請求都重查 `vw_employee_details`，不用 token 裡的值：token 有效期間員工可能轉調、改職位或離職，token 的值會過時。離職的人直接 401。
+
+## 簽章、不加密
+
+- JWT 一般只有簽章、沒加密（JWS），這是正常做法。任何人拿到 token 都能 base64 解碼看到內容，但改了內容簽章就對不上。
+- **`sub` 回答「是誰」，簽章回答「這個說法能不能信」**：簽章證明 token 是後端用 `JWT_SECRET` 簽的、內容沒被改過，所以 `sub` 可以信任。
+- 所以 token 裡只放不怕被看到的資料，不放密碼、電話、email。傳輸過程的保密交給 HTTPS。
+- 加密版（JWE）只在 token 必須帶機敏資料、又要經過不可信的中間方時才需要。
+
+## 要保護的是 token 本身
+
+token 是 bearer token：誰拿到就能在到期前冒充那位員工，不需要密碼。把它想成**門禁卡**：警衛（後端）只看卡，不問是誰拿的。
+
+## 目前的做法（2026-12-09）
+
+| 項目 | 現況 | 位置 |
+|---|---|---|
+| 存放位置 | `localStorage`，key `crm.token`；每個請求由前端放進 `Authorization: Bearer` | `frontend/src/api/client.ts` |
+| 有效時間 | 8 小時（`JWT_EXPIRE_HOURS=8`），到期就要重新登入，沒有 refresh token | `backend/.env` |
+| 簽章金鑰 | `JWT_SECRET`，至少 32 字元，不進 git；上 AWS 放 SSM Parameter Store | `backend/.env` |
+| 登出 | 前端刪掉 `localStorage` 的 token；**後端沒有作廢機制**，token 被複製走的話登出後仍有效到過期 | `frontend/src/context/Auth.tsx` |
+| 每次請求重查員工 | 職位、分院、是否離職都以 DB 為準；離職立即 401 | `backend/app/deps.py` |
+| 防 XSS | React 預設跳脫，專案沒有用 `dangerouslySetInnerHTML`；**沒有** Content-Security-Policy | |
+| CORS | 只允許 `CORS_ORIGINS` 列出的網域 | `backend/app/main.py` |
+
+## 兩種壞人
+
+- **XSS（混進來的小偷）**：惡意 JS 在我們的網頁裡執行。看得到網頁能看到的東西（包括 `localStorage`），也能用使用者的身分發請求。來源：使用者輸入被當 HTML 執行、第三方 script 被竄改（例如 Google 登入的 script、npm 套件供應鏈攻擊）。
+- **CSRF（騙你刷卡的人）**：使用者逛別的網站時，那個網站叫瀏覽器對我們的系統發請求。只有「瀏覽器會自動帶出去的東西」（cookie）才會被利用；token 要前端自己放進 header，就不怕 CSRF。
+
+## 放在不同地方的差異
+
+| 放哪裡 | 比喻 | 方便 | XSS | CSRF |
+|---|---|---|---|---|
+| **localStorage（目前）** | 放在桌上抽屜 | 關掉瀏覽器還在 | **會被偷走**，帶回家用到過期 | 不怕 |
+| sessionStorage | 桌上，下班收走 | 關分頁就沒了，每個分頁要各自登入 | 會被偷走，只是能用的時間短 | 不怕 |
+| 記憶體（React state） | 一直拿在手上 | 重新整理就要重新登入（通常搭配 refresh token） | 比較難偷 | 不怕 |
+| httpOnly cookie | 交給警衛保管 | 瀏覽器自動帶 | **偷不走**；但小偷仍可趁網頁開著時冒用身分 | **怕**，要另外防（`SameSite`、CSRF token） |
+
+重點：沒有一個位置能同時擋掉兩種攻擊。localStorage 的風險是 XSS，cookie 的風險是 CSRF；不管放哪裡，**XSS 一旦發生都能趁網頁開著時冒用身分**，差別只在 token 能不能被帶走。
+
+## 鎖 IP 能擋什麼
+
+| 情況 | 鎖 IP 有沒有用 |
+|---|---|
+| XSS 把 token 偷走，在外面用 | ✅ IP 不對，進不來 |
+| 密碼被釣魚騙走，在外面登入 | ✅ |
+| XSS 趁網頁開著直接發請求 | ❌ 請求來自院所電腦，IP 正確 |
+| CSRF | ❌ 一樣是院所裡使用者的瀏覽器發的 |
+
+- 價值是「卡被偷了也只能在院所裡用」。
+- 麻煩：浮動 IP 要申請固定 IP、每個分院都要登記、治療師在外面（到府、手機 4G）用不了；客戶端（LINE LIFF）不能鎖，只能鎖員工 API。
+- 要做的話放在 AWS 那一層（WAF 或 security group），不寫在程式裡；也不用處理經過 ALB / CloudFront 要讀 `X-Forwarded-For` 才拿得到真實 IP 的問題。
+
+## 主流作法（商業 CRM）
+
+好幾層疊在一起，不靠單一一招：httpOnly cookie 存登入狀態、`SameSite` + CSRF token、CSP、兩步驟驗證或 SSO、閒置自動登出、操作紀錄、IP 限制（選配，通常由管理員自己決定開不開）。醫療院所系統因為有病歷，常再限制「只能在院內電腦使用」（院內網路、VPN、裝置憑證）。
+
+## 改進方向
+
+依投資報酬率排序：
+
+1. **上線只走 HTTPS**：必做。cookie 若之後改用也要加 `Secure`。
+2. **加 Content-Security-Policy header**：限制只能載入自己網域與 Google 登入的 script，部署時在 nginx / CloudFront 設定即可，不用改程式。
+3. **閒置自動登出**：例如 30 分鐘沒操作就登出，避免櫃台電腦沒人時被別人用。前端計時即可。
+4. **讓 token 可以作廢**：目前登出、重設密碼後舊 token 仍有效到過期。做法：`employee` 加 `token_version`（或 `password_changed_at`），簽進 token；`deps.py` 本來就每次重查員工，比對不同就 401。登出、重設密碼、管理員強制登出時把版本 +1。
+5. **鼓勵 Google 登入並開兩步驟驗證**：密碼被盜也登不進去（Google 登入已做好，等設定 `GOOGLE_CLIENT_ID`）。
+6. **縮短 `JWT_EXPIRE_HOURS`**：搭配第 4 點或 refresh token，被偷時影響範圍更小。
+7. **改用 httpOnly cookie**（最完整、改動最多）：後端登入時 `Set-Cookie`（`HttpOnly; Secure; SameSite=Strict`），`deps.py` 改讀 cookie，前端拿掉 `localStorage` 與 header。前端與 API 放在同一個網域（例如 CloudFront 把 `/api` 轉給後端）就能用 `SameSite=Strict`，CSRF 問題少很多，也不用處理跨網域 cookie。
+8. **鎖 IP（選配）**：只鎖員工 API，放在 AWS WAF 或 security group。
