@@ -1,13 +1,15 @@
 /**
  * 治療紀錄：先搜尋這間分院的客戶（姓名、電話、email 或病歷號），點一列進該客戶的治療紀錄頁。
+ * 「新增治療紀錄」直接在 Modal 裡選客戶、選一堂已完成的課、寫紀錄。
  */
 
-import { SearchOutlined } from '@ant-design/icons'
-import { Alert, Card, Input, Space, Table, Tag, Typography } from 'antd'
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Input, Space, Table, Tag, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useClientList, useClinics } from '../api/queries'
 import type { Client } from '../api/types'
+import NewTherapyRecordModal from '../components/NewTherapyRecordModal'
 import { useAppSettings } from '../context/AppSettings'
 import dayjs from '../lib/dayjs'
 import { SEX_LABEL } from '../lib/labels'
@@ -19,6 +21,7 @@ export default function TherapyRecordsPage() {
   const clinicName = clinics.data?.find((c) => c.clinic_id === clinicId)?.clinic_name ?? ''
   const [input, setInput] = useState('')
   const [q, setQ] = useState('')
+  const [adding, setAdding] = useState(false)
 
   // 輸入停 300ms 才查詢
   useEffect(() => {
@@ -37,7 +40,13 @@ export default function TherapyRecordsPage() {
           <Tag>{clinicName}</Tag>
         </Space>
       }
+      extra={
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)}>
+          新增治療紀錄
+        </Button>
+      }
     >
+      <NewTherapyRecordModal open={adding} onClose={() => setAdding(false)} clinicId={clinicId} />
       <Input
         allowClear
         autoFocus

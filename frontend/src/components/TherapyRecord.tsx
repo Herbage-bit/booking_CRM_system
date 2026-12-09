@@ -18,9 +18,11 @@ interface Props {
   booking: Booking
   /** 列表裡一次顯示很多堂：輸入框先收起來，按「寫紀錄 / 補充紀錄」才打開 */
   collapsible?: boolean
+  /** 存檔成功後呼叫（新增治療紀錄的 Modal 用來關閉自己） */
+  onSaved?: () => void
 }
 
-export default function TherapyRecord({ booking, collapsible = false }: Props) {
+export default function TherapyRecord({ booking, collapsible = false, onSaved }: Props) {
   const { message } = App.useApp()
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState(!collapsible)
@@ -37,6 +39,7 @@ export default function TherapyRecord({ booking, collapsible = false }: Props) {
       await add.mutateAsync(draft)
       close()
       message.success('已寫入治療紀錄')
+      onSaved?.()
     } catch (error) {
       message.error(errorMessage(error))
     }

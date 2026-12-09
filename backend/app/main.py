@@ -11,7 +11,7 @@ from .config import settings
 from .deps import get_operator
 from .errors import BusinessError, business_error_handler
 from .routers import auth as auth_router
-from .routers import bookings, clients, employees, masters, purchases, reports
+from .routers import bookings, clients, employees, masters, purchases, reports, settlements
 
 logging.basicConfig(level=logging.INFO)
 
@@ -65,6 +65,14 @@ def health():
 # FastAPI 在同一個 request 內只執行一次同一個 dependency，所以只查一次員工資料
 app.include_router(auth_router.router, prefix="/api")
 _login_required = [Depends(get_operator)]
-_data_routers = (masters.router, employees.router, bookings.router, clients.router, purchases.router, reports.router)
+_data_routers = (
+    masters.router,
+    employees.router,
+    bookings.router,
+    clients.router,
+    purchases.router,
+    reports.router,
+    settlements.router,
+)
 for _router in _data_routers:
     app.include_router(_router, prefix="/api", dependencies=_login_required)

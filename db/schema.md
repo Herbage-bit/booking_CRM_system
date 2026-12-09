@@ -16,6 +16,7 @@
 | `client_purchased` | 客戶購買紀錄 | `purchased_id` BIGINT |
 | `booking` | 預約時段 | `booking_id` BIGINT |
 | `booking_log` | 預約操作紀錄 | `log_id` BIGINT |
+| `daily_settlement` | 每日結帳（各分院每天核對一次收款） | `settlement_id` INT |
 
 ## ER 圖
 
@@ -37,6 +38,8 @@ erDiagram
     clinic ||--o{ booking_log : "clinic_id（快照）"
     employee ||--o{ client_purchased : "purchased_operator"
     employee |o--o{ client_purchased : "refund_operator"
+    clinic ||--o{ daily_settlement : "clinic_id"
+    employee ||--o{ daily_settlement : "settled_operator"
 
     clinic {
         int clinic_id PK
@@ -121,6 +124,15 @@ erDiagram
         nvarchar reason "使用者輸入的原因"
         nvarchar note "系統產生的說明"
     }
+    daily_settlement {
+        int settlement_id PK
+        int clinic_id FK
+        date settled_on "UK（與 clinic_id）"
+        decimal expected_amount "結帳當下的系統金額"
+        decimal short_amount "0 = 無誤"
+        datetime2 settled_at
+        int settled_operator FK
+    }
 ```
 
 ## 預約（booking）的狀態
@@ -176,6 +188,9 @@ stateDiagram-v2
 - **員工 email**（V012）：必填，全系統不可重複（`uq_employee_email`），之後可能用於登入。V012 之前的員工以 `employee<編號>@placeholder.invalid` 回填（`.invalid` 是保留網域，寄不出去），要由管理員改成真正的 email；目前沒有修改員工的 SP。
 - **退費**：`refund_at` 有值就視為已退費，不可再約課。退費後不能恢復。退費一律全額退（售價），所以只要完課過一堂就不能退費（50805）；只有未到課（`no_show`）不算上過課。
 - **購買與退費的操作者**：購買紀錄只有購買、退費兩個事件，各發生一次，所以不另開 log 表，操作者直接記在同一列：`purchased_operator`（必填）、`refund_operator`（與 `refund_at` 同時有值或同時為 NULL，`ck_client_purchased_refund_operator`）。記的是在系統上操作的員工（通常是櫃台），不是銷售人員，不用來算業績。V007 之前的紀錄以編號最小的管理員回填。
+- **每日結帳**（V013）：各分院每天核對一次收款。系統金額 = 結帳日當天的購買售價合計 − 退費合計，規則與營收相同（`vw_revenue_detail`：以發生時間歸日、以客戶的所屬分院歸屬），不算完課。`short_amount` = 0 表示金額無誤，> 0 是實收比系統金額少了多少（`ck_daily_settlement_short_amount`，不記多收）。
+  - 一間分院一天只能結一次、結過不能改（`uq_daily_settlement_clinic_id_settled_on`）；不能結今天以後的帳（`ck_daily_settlement_settled_on`：`settled_on` ≤ `settled_at` 的日期）。
+  - `expected_amount` 是結帳當下由 `usp_settle_daily` 計算的快照，不由外部傳入。結帳後當天又有購買或退費（例如營業中先結帳），已結的紀錄不變，畫面會提醒目前金額不同。
 - **離職**：`resigned_on` 有值（即使是未來日期）的治療師不能再開新時段；離職日之前已開好的時段照常可以預約，離職日當天（含）之後的時段則不能預約（`usp_booking_client` 50110）。作為操作者時，到 `resigned_on` 當天才失去權限。三者刻意不同。
 - **時段不可重疊**（由 SP 檢查，不是 constraint；兩者都不計 `canceled` 的時段）：
   - 同一治療師的時段不可重疊：開設時段（`usp_create_booking`）、修改時段（`usp_reschedule_booking`）時檢查。
@@ -223,6 +238,7 @@ stateDiagram-v2
 | `ix_booking_log_purchased_id` | `booking_log(purchased_id)` | FK、查某筆購買紀錄的異動歷程 |
 | `ix_booking_log_employee_id` | `booking_log(employee_id)` | FK、查某位治療師的時段異動 |
 | `ix_booking_log_clinic_id` | `booking_log(clinic_id)` | FK |
+| `ix_daily_settlement_settled_operator` | `daily_settlement(settled_operator)` | FK |
 
 ## Stored procedure、view 與 function
 
@@ -259,6 +275,8 @@ stateDiagram-v2
 | `usp_set_employee_password` | 設定員工密碼：管理員重設任何員工，或員工修改自己的；只傳入 bcrypt hash（只檢查格式）。本人修改時，舊密碼由後端比對 | 已完成 |
 | `vw_position_details` | 職位清單，一個職位一列（1 管理員、2 員工、3 客戶）。新增、修改員工的職位下拉選單由後端篩 `position_id IN (1, 2)` | 已完成 |
 | `usp_add_employee` | 新增員工，只限在職的管理員（`@operator` 的 `position_id` = 1）；密碼由後端 bcrypt 雜湊後傳入 `@password_hash`（只檢查格式）。`position_id` 只能是 1 / 2，email 必填並檢查格式，`username`、`email` 全系統不可重複（各自加範圍鎖，順序 username → email），分院存在且未停業，`@employee_id` 回傳新編號 | 已完成 |
+| `usp_settle_daily` | 每日結帳：`@clinic_id`、`@settled_on`、`@short_amount`（0 = 金額無誤），`@settlement_id` 回傳新編號。系統金額由 SP 從 `vw_revenue_detail` 計算（購買 − 退費）；檢查操作者在職、分院存在、結帳日不晚於今天、短少不為負、這天還沒結過（`UPDLOCK, HOLDLOCK` 鎖住該分院該日） | 已完成 |
+| `vw_daily_settlement_details` | 每日結帳紀錄，一間分院一天一列，含分院名稱、結帳員工姓名（`settled_operator_name`）與實收（`actual_amount` = 系統金額 − 短少）。後端以 `WHERE clinic_id = ? ORDER BY settled_on DESC` 查詢 | 已完成 |
 
 基本資料 view（`vw_*_details`）：base table 不開放讀取，下拉選單與列表一律讀 view。欄位逐一列出、不用 `SELECT *`：view 的欄位在建立時就固定，table 新增欄位不會自動出現；刪除或改名欄位時，重跑 view 會直接報錯，部署時就能發現。table 新增欄位時，要判斷是否加進對應的 view（例如 `line_id`、`password_hash` 刻意不放）。
 
@@ -310,3 +328,4 @@ stateDiagram-v2
 | V010 | 客戶取消改為同一列回到 `pending`：移除 `booking.canceled_at`、`canceled_by` 與相關 constraint；改寫 `ck_booking_log_status_purchased`，允許客戶取消的 log 記被取消的購買紀錄；更新欄位註解。之後須重建 `usp_change_status`、`vw_booking_detail`、`vw_booking_log_detail` |
 | V011 | 客戶依分院隔離：`uq_client_phone` → `uq_client_phone_clinic_visit`、`uq_client_line_id` → `uq_client_line_id_clinic_visit`（同分院內不重複）；更新欄位註解。之後須重建 `usp_add_client`、`usp_update_client`、`usp_booking_client`、`usp_reschedule_booking` |
 | V012 | `employee`、`client` 新增 `email`：員工必填（既有員工以 `employee<編號>@placeholder.invalid` 回填後改為 NOT NULL）、全系統唯一（`uq_employee_email`）；客戶選填、同分院內唯一（filtered unique index `uq_client_email_clinic_visit`）。之後須重建 `vw_employee_details`、`vw_client_details`、`usp_add_client`、`usp_update_client` |
+| V013 | 新增 `daily_settlement`（每日結帳，一間分院一天一筆）與 FK、UNIQUE、CHECK、索引。之後須建立 `vw_daily_settlement_details`、`usp_settle_daily`，並在 `setup_logins.sql` 加上 GRANT |

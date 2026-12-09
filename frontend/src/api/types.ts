@@ -294,3 +294,42 @@ export interface BatchResult {
   failed: number
   results: (SlotInput & { booking_id: number | null; error: { code: number; message: string } | null })[]
 }
+
+// ---------- 每日結帳 ----------
+
+/** 一天的一筆收款：購買記正數、退費記負數（認列在退費時間） */
+export interface SettlementItem {
+  revenue_type: 'purchase' | 'refund'
+  purchased_id: number
+  client_id: number
+  client_name: string
+  list_name: string
+  amount: number
+  occurred_at: string
+  operator_name: string | null
+}
+
+/** 結帳紀錄（vw_daily_settlement_details）：short_amount 0 = 金額無誤 */
+export interface Settlement {
+  settlement_id: number
+  clinic_id: number
+  clinic_name: string
+  settled_on: string
+  /** 結帳當下的系統金額（購買 − 退費） */
+  expected_amount: number
+  short_amount: number
+  /** 實收 = 系統金額 − 短少 */
+  actual_amount: number
+  settled_at: string
+  settled_operator: number
+  settled_operator_name: string
+}
+
+export interface SettlementDay {
+  clinic_id: number
+  on: string
+  items: SettlementItem[]
+  /** 現在的系統金額；結帳後又有異動時會和 settlement.expected_amount 不同 */
+  total: { sales: number; refunds: number; net: number }
+  settlement: Settlement | null
+}
