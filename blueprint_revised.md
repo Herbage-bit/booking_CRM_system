@@ -48,7 +48,7 @@ flowchart TD
 |角色|login|user|role|權限|
 |---|---|---|---|---|
 |系統管理員、員工|booking_app_api|app_api|role_app|員工後台用到的 view / function（`SELECT`）與 SP（`EXECUTE`）；員工可讀取所有預約與業績、可替任何員工開設時段、約課、取消（櫃台代約）。管理員限定的操作（員工管理）由後端與 SP 檢查職位|
-|客戶|booking_client_api|client_api|role_client|綁定 LINE 帳號（`usp_bind_client_line`）；查自己已預約的課（`vw_client_booking_check`，後端以 `line_id` 篩選，之後加 RLS）|
+|客戶|booking_client_api|client_api|role_client|綁定 LINE 帳號（`usp_bind_client_line`）；查自己已預約的課（`vw_client_booking_check`）；`dbo.client` 有 RLS，只看得到自己的列|
 
 - 建立腳本：`db/security/setup_logins.sql`（密碼以 sqlcmd 變數傳入、不進 git）。login 是整台伺服器共用，名稱帶專案前綴 `booking_`。管理員與員工共用 `app_api`：兩者的差別已由後端與 SP 擋下，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。
 
@@ -73,7 +73,10 @@ sequenceDiagram
 
 - **JWT（應用層）**：識別「網頁上是誰在操作」，並依角色決定能呼叫哪些 API。
 - **RLS（資料層）**：DB 連線池看到的永遠是同一個 login，無法分辨使用者，因此 API 每次請求先把使用者 id 寫入 `SESSION_CONTEXT`，再由 Row-Level Security 判斷資料列：
-  - 客戶：**FILTER predicate**，只看得到自己的預約。
+  - 客戶：**FILTER predicate**，只看得到自己的預約 ✅ 已完成（DB：`db/repeatable/rls/rls_client.sql`；後端 LIFF API 待做）
+    - 原則 `pol_client_line` 掛在 `dbo.client`、述詞 `fn_rls_client(line_id)`：使用者是 `client_api` 時只看得到 `line_id = SESSION_CONTEXT(N'line_id')` 的列；其他使用者放行。寫入 SESSION_CONTEXT 的是 LINE 的 `line_id`（驗證 LINE ID token 後取得），不是 `client_id`：同一個人在各分院有多筆 client，但綁同一個 LINE
+    - 只過濾 `client`，`booking` 靠客戶端 view 的 INNER JOIN `client` 間接濾掉，不在 `booking` 掛述詞（要經過 `client_purchased` 才找得到 `line_id`，員工每次查預約都要多付這個成本）
+    - `usp_bind_client_line` 加 `WITH EXECUTE AS OWNER`：綁定前客戶的 `line_id` 還是 NULL，以 `client_api` 執行會一筆都查不到
   - 員工：不設 RLS，員工之間可互相代約、互看預約與業績。
 - **員工各自登入、權限共用**：每次操作都記錄在 `booking_log`（誰、何時、做了什麼），治療紀錄也能追溯到撰寫人。不採用公共帳號。
 - **最小權限**：

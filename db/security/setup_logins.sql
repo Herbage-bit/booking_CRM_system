@@ -2,7 +2,7 @@
 
    帳號（login 名稱帶專案前綴：login 是整台伺服器共用，本機其他專案已有 app_api）：
      login booking_app_api    → user app_api    → role role_app     員工後台（管理員 + 員工）。管理員限定的操作由後端與 SP（檢查 @operator 的職位）擋，不另開帳號。
-     login booking_client_api → user client_api → role role_client  客戶（LINE LIFF）。目前授權 usp_bind_client_line、vw_client_booking_check，其餘做 LIFF 時再補（之後加 RLS）。
+     login booking_client_api → user client_api → role role_client  客戶（LINE LIFF）。目前授權 usp_bind_client_line、vw_client_booking_check；dbo.client 有 RLS（db/repeatable/rls/rls_client.sql）。
    後端連線字串的 UID 填 login 名稱（booking_app_api），不是 user 名稱。
 
    執行（需要能建立 login 的帳號，例如本機 sysadmin、RDS 的 master user）：
@@ -114,7 +114,8 @@ GRANT EXECUTE ON OBJECT::dbo.usp_settle_daily            TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_update_client           TO role_app;
 GRANT EXECUTE ON OBJECT::dbo.usp_update_employee         TO role_app;
 
--- role_client：客戶（LINE LIFF）。後端以驗證過的 line_id 篩選；之後再加 RLS。
+-- role_client：客戶（LINE LIFF）。dbo.client 有 RLS，client_api 只看得到 SESSION_CONTEXT(N'line_id') 那位客戶的列；
+-- 後端驗證 LINE ID token 後，在同一個 batch 先 sp_set_session_context 再查詢，並照樣加 WHERE line_id = ?。
 GRANT SELECT  ON OBJECT::dbo.vw_client_booking_check     TO role_client;
 GRANT EXECUTE ON OBJECT::dbo.usp_bind_client_line        TO role_client;
 

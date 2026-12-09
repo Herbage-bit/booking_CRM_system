@@ -304,7 +304,7 @@ stateDiagram-v2
 | login | user | role | 誰用 | 權限 |
 |---|---|---|---|---|
 | `booking_app_api` | `app_api` | `role_app` | 員工後台（管理員 + 員工） | 後端直接用到的 view 與 `fn_rebuy_rate` 的 `SELECT`、所有 SP 的 `EXECUTE` |
-| `booking_client_api` | `client_api` | `role_client` | 客戶（LINE LIFF） | `vw_client_booking_check`（`SELECT`）、`usp_bind_client_line`（`EXECUTE`）；後端以驗證過的 `line_id` 篩選，之後再加 RLS |
+| `booking_client_api` | `client_api` | `role_client` | 客戶（LINE LIFF） | `vw_client_booking_check`（`SELECT`）、`usp_bind_client_line`（`EXECUTE`）；`dbo.client` 有 RLS，只看得到自己的列（見下方） |
 
 - login 是整台伺服器共用（同一台 SQL Server 上的其他資料庫也看得到），名稱帶專案前綴 `booking_`，避免和其他專案的 login 撞名；user 是資料庫內的名稱，不加前綴。後端連線字串的 `UID` 填 login 名稱。
 - 管理員與員工共用 `app_api`：兩者的差別由後端（`deps.py` 重查職位）與 SP（檢查 `@operator` 的職位）擋，資料庫帳號再分開只是重複防守，後端還得依登入者切換連線池。
@@ -312,6 +312,11 @@ stateDiagram-v2
 - 不 GRANT 任何表格：view、function、SP 的擁有者都是 `dbo`，經由 ownership chaining 讀寫底下的表；帳號無法直接讀 `employee.password_hash`，也無法繞過 SP 直接寫 `booking`。
 - 只在 view / SP 內部使用的 function（`fn_get_used_session_count`）不需要授權。
 - `vw_booking_detail` 不可給 `role_client`：含所有客戶的預約、`therapy_record`、`commission_rate`。
+- **RLS（`client_api`）**：[repeatable/rls/rls_client.sql](repeatable/rls/rls_client.sql)。原則 `pol_client_line` 以 FILTER 述詞 `fn_rls_client(line_id)` 掛在 `dbo.client`：使用者是 `client_api` 時，只看得到 `line_id = SESSION_CONTEXT(N'line_id')` 的列，沒設定就一列都看不到；其他使用者（`app_api`、`dbo`）全部放行。
+  - 後端（LIFF）驗證 LINE ID token 後，在**同一個 batch** 先 `EXEC sp_set_session_context @key = N'line_id', @value = ?, @read_only = 1;` 再查詢（連線池會重複使用連線；`@read_only = 1` 之後同一連線改不掉）。
+  - 只過濾 `client`，`booking` 是間接的：給 `role_client` 的 view 都要 **INNER JOIN `client`**，別人的 client 列被濾掉，預約就對不上而消失；LEFT JOIN 或不 join `client` 會看到所有人的資料。
+  - SP 內讀 `client` 一樣會被過濾（ownership chaining 只跳過權限檢查，`USER_NAME()` 仍是呼叫者）：`usp_bind_client_line` 要看整張表，所以加 `WITH EXECUTE AS OWNER`。
+  - 述詞函式必須 `WITH SCHEMABINDING`（專案 function 的例外）；原則存在時 `client.line_id` 不能 ALTER、`client` 不能 DROP，migration 要動時先 `DROP SECURITY POLICY dbo.pol_client_line`，`deploy.ps1` 最後一步會重建。
 - 資料庫從備份還原到別台伺服器（例如 RDS）後，user 記的 SID 與新 login 不同（孤兒 user），重跑腳本會以 `ALTER USER ... WITH LOGIN` 重新對應。
 
 ## Migration 歷程

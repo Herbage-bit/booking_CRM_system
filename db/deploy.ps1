@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-	依部署順序建立 booking_sys：migration → functions → views → stored_procedures，可選擇灌 seed。
+	依部署順序建立 booking_sys：migration → functions → views → stored_procedures → rls，可選擇灌 seed。
 
 .DESCRIPTION
 	本機（Windows PowerShell 5.1）與 GitHub Actions（Linux 上的 pwsh）共用。
@@ -86,6 +86,10 @@ Write-Host '== views'
 foreach ($f in Get-SqlFiles 'repeatable/views' 'vw_*.sql') { Invoke-SqlFile $f.FullName }
 Write-Host '== stored_procedures'
 foreach ($f in Get-SqlFiles 'repeatable/stored_procedures' 'usp_*.sql') { Invoke-SqlFile $f.FullName }
+# RLS 原則放最後：述詞函式要 SCHEMABINDING，被原則使用時不能 ALTER，所以每個檔案自己先刪原則再重建。
+# 原則存在時被它用到的欄位不能 ALTER（例如 client.line_id）；migration 要動時先 DROP SECURITY POLICY，跑完這裡會重建。
+Write-Host '== rls'
+foreach ($f in Get-SqlFiles 'repeatable/rls' 'rls_*.sql') { Invoke-SqlFile $f.FullName }
 
 if ($Seed) {
 	Write-Host '== seed'
