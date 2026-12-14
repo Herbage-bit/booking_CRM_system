@@ -28,6 +28,7 @@ import type {
   SettlementDay,
   SlotInput,
   Therapy,
+  TherapyOverviewRow,
 } from './types'
 
 export const POSITION_ADMIN = 1
@@ -201,6 +202,15 @@ export function useClientTherapyRecords(clientId: number) {
   })
 }
 
+/** 治療紀錄總覽：一位客戶一列，含最新一筆治療紀錄。key 放在 client-therapy-records 底下，寫紀錄、完課後一起更新 */
+export function useTherapyOverview(q: string, clinicId: number) {
+  return useQuery({
+    queryKey: ['client-therapy-records', 'overview', clinicId, q],
+    queryFn: () => api<TherapyOverviewRow[]>('/clients/therapy-records', { query: { q, clinic_id: clinicId, limit: 100 } }),
+    placeholderData: (previous) => previous,
+  })
+}
+
 // ---------- 客戶 CRM ----------
 
 export function useTherapies(active = false) {
@@ -240,6 +250,8 @@ function useInvalidateClients() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['clients'] }),
       queryClient.invalidateQueries({ queryKey: ['client'] }),
+      // 治療紀錄總覽上的客戶姓名
+      queryClient.invalidateQueries({ queryKey: ['client-therapy-records', 'overview'] }),
       // 日曆上的客戶姓名也來自客戶資料
       queryClient.invalidateQueries({ queryKey: ['bookings'] }),
       queryClient.invalidateQueries({ queryKey: ['booking'] }),

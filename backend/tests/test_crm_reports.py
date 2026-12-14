@@ -281,3 +281,33 @@ def test_client_therapy_records_are_completed_newest_first(client):
 
 def test_client_therapy_records_missing_client(client):
     assert client.get("/api/clients/999999999/therapy-records").status_code == 404
+
+
+def test_therapy_record_overview_matches_client_records(client):
+    """總覽的堂數與最新紀錄，要和單一客戶的治療紀錄一致"""
+    rows = client.get("/api/clients/therapy-records", params={"clinic_id": 1}).json()
+    assert rows and all(r["clinic_visit"] == 1 for r in rows)
+    with_record = next(r for r in rows if r["latest_booking_id"] is not None)
+    records = client.get(f"/api/clients/{with_record['client_id']}/therapy-records").json()
+    assert with_record["completed_count"] == len(records)
+    assert with_record["missing_count"] == sum(1 for b in records if not b["therapy_record"])
+    latest = next(b for b in records if b["therapy_record"])
+    assert with_record["latest_booking_id"] == latest["booking_id"]
+    assert with_record["latest_therapy_record"] == latest["therapy_record"]
+
+
+def test_therapy_record_overview_order(client):
+    """最近完課的排前面，沒有完課的排在最後"""
+    rows = client.get("/api/clients/therapy-records", params={"clinic_id": 1}).json()
+    done = [r["last_completed_at"] for r in rows if r["completed_count"]]
+    assert done == sorted(done, reverse=True)
+    counts = [r["completed_count"] for r in rows]
+    assert counts == [c for c in counts if c] + [c for c in counts if not c]
+
+
+def test_therapy_record_overview_search_by_record_number(client):
+    some = client.get("/api/clients", params={"clinic_id": 1, "limit": 1}).json()[0]
+    rows = client.get(
+        "/api/clients/therapy-records", params={"clinic_id": 1, "q": str(some["client_id"])}
+    ).json()
+    assert rows[0]["client_id"] == some["client_id"]

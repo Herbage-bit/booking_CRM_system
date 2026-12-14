@@ -21,3 +21,6 @@ const PALETTE = [
 export function therapistColor(employeeId: number): string {
   return PALETTE[employeeId % PALETTE.length]
 }
+
+/** 頭像用：客戶、管理員等非治療師也依編號取同一組色盤，只是區分色，不代表治療師 */
+export const personColor = therapistColor

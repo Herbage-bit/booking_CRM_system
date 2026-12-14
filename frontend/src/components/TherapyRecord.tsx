@@ -10,9 +10,7 @@ import { useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useAddTherapyRecord } from '../api/queries'
 import type { Booking } from '../api/types'
-
-/** SP 加的每段開頭，例如 [2026-12-07 10:30 Mia] */
-const HEADER = /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2} .+\]$/
+import { RECORD_HEADER as HEADER } from '../lib/therapyRecord'
 
 interface Props {
   booking: Booking
