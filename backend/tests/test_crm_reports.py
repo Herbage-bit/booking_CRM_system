@@ -281,3 +281,36 @@ def test_client_therapy_records_are_completed_newest_first(client):
 
 def test_client_therapy_records_missing_client(client):
     assert client.get("/api/clients/999999999/therapy-records").status_code == 404
+
+
+def test_therapy_record_overview_matches_client_records(client):
+    """總覽的堂數與最新紀錄，要和單一客戶的治療紀錄一致"""
+    rows = client.get("/api/clients/therapy-records", params={"clinic_id": 1}).json()
+    assert rows and all(r["clinic_visit"] == 1 for r in rows)
+    # 乾淨的 seed（CI）沒有任何治療紀錄：優先挑有紀錄的客戶，沒有就挑有完課的，兩種情況都要對得上
+    row = next((r for r in rows if r["latest_booking_id"] is not None), None) or next(
+        r for r in rows if r["completed_count"]
+    )
+    records = client.get(f"/api/clients/{row['client_id']}/therapy-records").json()
+    assert row["completed_count"] == len(records)
+    assert row["missing_count"] == sum(1 for b in records if not b["therapy_record"])
+    latest = next((b for b in records if b["therapy_record"]), None)
+    assert row["latest_booking_id"] == (latest["booking_id"] if latest else None)
+    assert row["latest_therapy_record"] == (latest["therapy_record"] if latest else None)
+
+
+def test_therapy_record_overview_order(client):
+    """最近完課的排前面，沒有完課的排在最後"""
+    rows = client.get("/api/clients/therapy-records", params={"clinic_id": 1}).json()
+    done = [r["last_completed_at"] for r in rows if r["completed_count"]]
+    assert done == sorted(done, reverse=True)
+    counts = [r["completed_count"] for r in rows]
+    assert counts == [c for c in counts if c] + [c for c in counts if not c]
+
+
+def test_therapy_record_overview_search_by_record_number(client):
+    some = client.get("/api/clients", params={"clinic_id": 1, "limit": 1}).json()[0]
+    rows = client.get(
+        "/api/clients/therapy-records", params={"clinic_id": 1, "q": str(some["client_id"])}
+    ).json()
+    assert rows[0]["client_id"] == some["client_id"]

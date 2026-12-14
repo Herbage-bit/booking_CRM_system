@@ -146,6 +146,28 @@ export interface Client {
   is_line_bound: boolean
 }
 
+/** GET /clients/therapy-records：治療紀錄總覽，一位客戶一列；latest_* 是最新一筆有寫的治療紀錄，沒有時為 null */
+export interface TherapyOverviewRow {
+  client_id: number
+  client_name: string
+  phone: string | null
+  sex: Sex
+  birth_on: string
+  first_visit_on: string
+  clinic_visit: number
+  clinic_name: string
+  completed_count: number
+  missing_count: number
+  last_completed_at: string | null
+  latest_booking_id: number | null
+  latest_started_at: string | null
+  latest_ended_at: string | null
+  latest_employee_id: number | null
+  latest_employee_name: string | null
+  latest_list_name: string | null
+  latest_therapy_record: string | null
+}
+
 export interface Purchase {
   purchased_id: number
   client_id: number

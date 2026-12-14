@@ -5,16 +5,18 @@
  */
 
 import { EditOutlined, KeyOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
-import { Alert, Button, Card, Input, Result, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Result, Segmented, Select, Space, Table, Tag, Tooltip } from 'antd'
 import { useState } from 'react'
-import { POSITION_ADMIN, useClinics, useEmployeeDetails } from '../api/queries'
+import { POSITION_ADMIN, POSITION_THERAPIST, useClinics, useEmployeeDetails } from '../api/queries'
 import type { EmployeeDetail } from '../api/types'
 import EmployeeFormModal from '../components/EmployeeFormModal'
+import PersonAvatar from '../components/PersonAvatar'
 import ResetPasswordModal from '../components/ResetPasswordModal'
 import { useAppSettings } from '../context/AppSettings'
 import { useCurrentUser } from '../context/Auth'
 import dayjs from '../lib/dayjs'
 import { SEX_LABEL } from '../lib/labels'
+import { personColor, therapistColor } from '../lib/therapistColors'
 
 type StatusFilter = 'active' | 'resigned' | 'all'
 
@@ -30,7 +32,8 @@ function StatusTag({ employee }: { employee: EmployeeDetail }) {
   return <Tag color="orange">預定 {date} 離職</Tag>
 }
 
-const muted = (v: string | null) => v ?? <Typography.Text type="secondary">—</Typography.Text>
+/** 治療師用預約排程上的顏色；其他職位依編號取色 */
+const avatarColor = (e: EmployeeDetail) => (e.position_id === POSITION_THERAPIST ? therapistColor(e.employee_id) : personColor(e.employee_id))
 
 export default function EmployeesPage() {
   const user = useCurrentUser()
@@ -62,7 +65,12 @@ function EmployeeManagement() {
 
   return (
     <Card
-      title="員工管理"
+      title={
+        <Space>
+          員工管理
+          {employees.data && <span className="card-subtitle">共 {rows.length} 位</span>}
+        </Space>
+      }
       extra={
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
           新增員工
@@ -107,9 +115,12 @@ function EmployeeManagement() {
         pagination={{ pageSize: 20, hideOnSinglePage: true }}
         locale={{ emptyText: keyword ? '找不到符合的員工' : '沒有符合條件的員工' }}
         columns={[
-          { title: '編號', dataIndex: 'employee_id', width: 80 },
-          { title: '姓名', dataIndex: 'employee_name', render: (v: string) => <strong>{v}</strong> },
-          { title: '帳號', dataIndex: 'username' },
+          { title: '編號', dataIndex: 'employee_id', width: 72 },
+          {
+            title: '姓名 / 帳號',
+            dataIndex: 'employee_name',
+            render: (v: string, e) => <PersonAvatar name={v} color={avatarColor(e)} sub={e.username} />,
+          },
           {
             title: '職位',
             dataIndex: 'position_name',
@@ -117,8 +128,16 @@ function EmployeeManagement() {
             render: (v: string, e) => <Tag color={e.position_id === POSITION_ADMIN ? 'blue' : undefined}>{v}</Tag>,
           },
           { title: '分院', dataIndex: 'clinic_name', width: 90 },
-          { title: 'Email', dataIndex: 'email' },
-          { title: '電話', dataIndex: 'phone', render: muted },
+          {
+            title: '聯絡方式',
+            key: 'contact',
+            render: (_, e) => (
+              <span className="person-text">
+                <span>{e.email}</span>
+                <span className="person-sub">{e.phone ?? '—'}</span>
+              </span>
+            ),
+          },
           { title: '性別', dataIndex: 'sex', width: 80, render: (v: EmployeeDetail['sex']) => SEX_LABEL[v] },
           { title: '到職日', dataIndex: 'on_board_date', width: 120, render: (v: string) => dayjs(v).format('YYYY/MM/DD') },
           { title: '狀態', key: 'status', render: (_, e) => <StatusTag employee={e} /> },
@@ -126,14 +145,21 @@ function EmployeeManagement() {
             title: '操作',
             key: 'actions',
             fixed: 'right',
+            // 只放圖示，滑鼠移上去顯示說明，表格才放得下
             render: (_, e) => (
               <Space size={4}>
-                <Button type="link" icon={<EditOutlined />} onClick={() => setEditing(e)}>
-                  編輯
-                </Button>
-                <Button type="link" icon={<KeyOutlined />} onClick={() => setResetting(e)} disabled={isResigned(e)}>
-                  重設密碼
-                </Button>
+                <Tooltip title="編輯">
+                  <Button type="text" icon={<EditOutlined />} onClick={() => setEditing(e)} aria-label="編輯" />
+                </Tooltip>
+                <Tooltip title={isResigned(e) ? '已離職，不能重設密碼' : '重設密碼'}>
+                  <Button
+                    type="text"
+                    icon={<KeyOutlined />}
+                    onClick={() => setResetting(e)}
+                    disabled={isResigned(e)}
+                    aria-label="重設密碼"
+                  />
+                </Tooltip>
               </Space>
             ),
           },

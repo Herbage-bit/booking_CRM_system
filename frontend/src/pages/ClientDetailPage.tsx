@@ -3,7 +3,7 @@
  * 點預約紀錄開右側抽屜，和日曆共用同一個 BookingDrawer，可直接完課、取消等。
  */
 
-import { ArrowLeftOutlined, EditOutlined, FileTextOutlined, PlusOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, CheckCircleFilled, EditOutlined, FileTextOutlined, PlusOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -17,11 +17,13 @@ import {
 import type { Booking, Client, ClientCancel, Purchase } from '../api/types'
 import BookingDrawer from '../components/BookingDrawer'
 import ClientFormModal from '../components/ClientFormModal'
+import PersonAvatar from '../components/PersonAvatar'
 import PurchaseModal from '../components/PurchaseModal'
 import PurchaseStatusTag from '../components/PurchaseStatusTag'
 import RefundButton from '../components/RefundButton'
 import RefundModal from '../components/RefundModal'
 import { STATUS_COLOR, STATUS_LABEL } from '../lib/bookingRules'
+import { personColor } from '../lib/therapistColors'
 import dayjs, { formatRange } from '../lib/dayjs'
 import { SEX_LABEL } from '../lib/labels'
 
@@ -54,13 +56,26 @@ function ClientDetail({ client: c }: { client: Client }) {
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Card
+        className="client-hero-card"
         title={
-          <Space>
+          <div className="client-hero">
             <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => navigate('/clients')} aria-label="回客戶列表" />
-            {c.client_name}
-            <Tag>{c.clinic_name}</Tag>
-            {c.is_line_bound && <Tag color="green">LINE 已綁定</Tag>}
-          </Space>
+            <PersonAvatar name={c.client_name} color={personColor(c.client_id)} size={52} avatarOnly />
+            <div>
+              <div className="client-hero-name">
+                {c.client_name}
+                <Tag>{c.clinic_name}</Tag>
+                {c.is_line_bound && (
+                  <Tag color="green" icon={<CheckCircleFilled />}>
+                    LINE 已綁定
+                  </Tag>
+                )}
+              </div>
+              <div className="client-hero-meta">
+                病歷號 {c.client_id}・{SEX_LABEL[c.sex]}・{dayjs().diff(c.birth_on, 'year')} 歲・初診 {dayjs(c.first_visit_on).format('YYYY/MM/DD')}
+              </div>
+            </div>
+          </div>
         }
         extra={
           <Space>
@@ -73,15 +88,11 @@ function ClientDetail({ client: c }: { client: Client }) {
           </Space>
         }
       >
+        {/* 病歷號、性別、年齡、初診日已在頁首，這裡只放頁首沒有的 */}
         <Descriptions column={{ xs: 1, md: 3 }}>
           <Descriptions.Item label="電話">{c.phone ?? muted}</Descriptions.Item>
           <Descriptions.Item label="Email">{c.email ?? muted}</Descriptions.Item>
-          <Descriptions.Item label="性別">{SEX_LABEL[c.sex]}</Descriptions.Item>
-          <Descriptions.Item label="生日">
-            {dayjs(c.birth_on).format('YYYY/MM/DD')}（{dayjs().diff(c.birth_on, 'year')} 歲）
-          </Descriptions.Item>
-          <Descriptions.Item label="初診日">{dayjs(c.first_visit_on).format('YYYY/MM/DD')}</Descriptions.Item>
-          <Descriptions.Item label="病歷號">{c.client_id}</Descriptions.Item>
+          <Descriptions.Item label="生日">{dayjs(c.birth_on).format('YYYY/MM/DD')}</Descriptions.Item>
         </Descriptions>
       </Card>
 

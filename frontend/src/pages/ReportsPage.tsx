@@ -3,9 +3,21 @@
  * 圖表一次只畫一個指標（單一 y 軸），切換指標不重新查詢；下方表格列出全部數字。
  */
 
-import { Alert, Card, DatePicker, Empty, Segmented, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd'
+import {
+  BarChartOutlined,
+  CheckCircleOutlined,
+  DollarOutlined,
+  RetweetOutlined,
+  RiseOutlined,
+  RollbackOutlined,
+  ShoppingCartOutlined,
+  TeamOutlined,
+  UserOutlined,
+  WalletOutlined,
+} from '@ant-design/icons'
+import { Alert, Card, DatePicker, Empty, Segmented, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
 import type { Dayjs } from 'dayjs'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { POSITION_THERAPIST, useClinics, useEmployees, usePerformance, useRebuyRate, useRevenue, useTherapies } from '../api/queries'
 import type { PerformanceGroup, PerformanceRow, RebuyReport, RevenueGroup, RevenueRow } from '../api/types'
@@ -13,6 +25,7 @@ import dayjs, { toApi } from '../lib/dayjs'
 import { useCurrentUser } from '../context/Auth'
 import { useAppSettings } from '../context/AppSettings'
 import { formatMoney } from '../lib/labels'
+import StatTile from '../components/StatTile'
 
 // 圖表顏色：單一系列用一個藍色；格線、軸線退到背景
 const SERIES = '#257de0'
@@ -22,14 +35,17 @@ const TEXT = '#191919'
 const TICK = { fill: AXIS_TEXT, fontSize: 14 }
 const MAX_DAYS = 366
 
+// 數字卡的顏色（只用在圖示與淡底，不用在圖表）
+const TILE = { blue: '#1677ff', green: '#389e0d', purple: '#722ed1', orange: '#d46b08', red: '#cf1322', cyan: '#08979c' }
+
 export default function ReportsPage() {
   return (
     <Card title="報表">
       <Tabs
         items={[
-          { key: 'performance', label: '治療師業績', children: <PerformanceTab /> },
-          { key: 'revenue', label: '分院營收', children: <RevenueTab /> },
-          { key: 'rebuy', label: '續課率', children: <RebuyTab /> },
+          { key: 'performance', label: '治療師業績', icon: <BarChartOutlined />, children: <PerformanceTab /> },
+          { key: 'revenue', label: '分院營收', icon: <WalletOutlined />, children: <RevenueTab /> },
+          { key: 'rebuy', label: '續課率', icon: <RetweetOutlined />, children: <RebuyTab /> },
         ]}
       />
     </Card>
@@ -59,10 +75,10 @@ function useFilterOptions(clinicId: number | undefined) {
 
 type Metric = 'commission' | 'revenue' | 'session_count'
 
-const METRICS: Record<Metric, { label: string; format: (v: number) => string }> = {
-  commission: { label: '治療師抽成', format: (v) => `$${formatMoney(v)}` },
-  revenue: { label: '認列營收', format: (v) => `$${formatMoney(v)}` },
-  session_count: { label: '完課堂數', format: (v) => `${v} 堂` },
+const METRICS: Record<Metric, { label: string; format: (v: number) => string; icon: ReactNode; color: string }> = {
+  commission: { label: '治療師抽成', format: (v) => `$${formatMoney(v)}`, icon: <DollarOutlined />, color: TILE.blue },
+  revenue: { label: '認列營收', format: (v) => `$${formatMoney(v)}`, icon: <RiseOutlined />, color: TILE.green },
+  session_count: { label: '完課堂數', format: (v) => `${v} 堂`, icon: <CheckCircleOutlined />, color: TILE.purple },
 }
 
 const GROUP_LABEL: Record<PerformanceGroup, string> = {
@@ -153,16 +169,18 @@ function PerformanceTab() {
 
       {report.isError && <Alert type="error" showIcon title={report.error.message} />}
 
-      <Space size={48} wrap>
+      <div className="stat-grid">
         {(Object.keys(METRICS) as Metric[]).map((m) => (
-          <Statistic
+          <StatTile
             key={m}
             title={METRICS[m].label}
+            icon={METRICS[m].icon}
+            color={METRICS[m].color}
             loading={report.isLoading}
             value={total ? METRICS[m].format(total[m]) : '—'}
           />
         ))}
-      </Space>
+      </div>
 
       <Card
         title={`${METRICS[metric].label}・依${GROUP_LABEL[report.data?.group_by ?? groupBy]}`}
@@ -282,7 +300,7 @@ function RevenueTab() {
   const isMonth = report.data?.group_by === 'month'
 
   const rows = useMemo<RevenueChartRow[]>(
-    () => (report.data?.rows ?? []).map((r) => ({ ...r, refund_amount: -r.refunds })),
+    () => (report.data?.rows ?? []).map((r) => ({ ...r, refund_amount: Math.abs(r.refunds) })),
     [report.data],
   )
 
@@ -342,21 +360,31 @@ function RevenueTab() {
 
       {report.isError && <Alert type="error" showIcon title={report.error.message} />}
 
-      <Space size={48} wrap>
-        <Statistic title="淨營收" loading={report.isLoading} value={total ? money(total.net) : '—'} />
-        <Statistic
+      <div className="stat-grid">
+        <StatTile
+          title="淨營收"
+          icon={<WalletOutlined />}
+          color={TILE.blue}
+          loading={report.isLoading}
+          value={total ? money(total.net) : '—'}
+        />
+        <StatTile
           title="銷售額"
+          icon={<ShoppingCartOutlined />}
+          color={TILE.green}
           loading={report.isLoading}
           value={total ? money(total.sales) : '—'}
           suffix={total && <Typography.Text type="secondary" style={{ fontSize: 14 }}>{total.purchase_count} 筆</Typography.Text>}
         />
-        <Statistic
+        <StatTile
           title="退費"
+          icon={<RollbackOutlined />}
+          color={TILE.red}
           loading={report.isLoading}
-          value={total ? money(-total.refunds) : '—'}
+          value={total ? money(Math.abs(total.refunds)) : '—'}
           suffix={total && <Typography.Text type="secondary" style={{ fontSize: 14 }}>{total.refund_count} 筆</Typography.Text>}
         />
-      </Space>
+      </div>
 
       <Card
         title={`${REVENUE_METRICS[metric]}・依${groupLabel}`}
@@ -474,11 +502,29 @@ function RebuyTab() {
 
       {report.isError && <Alert type="error" showIcon title={report.error.message} />}
 
-      <Space size={48} wrap>
-        <Statistic title="整體續課率" loading={report.isLoading} value={overall ? formatRate(overall.rebuy_rate) : '—'} />
-        <Statistic title="續課客戶" loading={report.isLoading} value={overall?.client_rebuy_count ?? '—'} />
-        <Statistic title="有效購買的客戶" loading={report.isLoading} value={overall?.client_count ?? '—'} />
-      </Space>
+      <div className="stat-grid">
+        <StatTile
+          title="整體續課率"
+          icon={<RetweetOutlined />}
+          color={TILE.blue}
+          loading={report.isLoading}
+          value={overall ? formatRate(overall.rebuy_rate) : '—'}
+        />
+        <StatTile
+          title="續課客戶"
+          icon={<TeamOutlined />}
+          color={TILE.cyan}
+          loading={report.isLoading}
+          value={overall?.client_rebuy_count ?? '—'}
+        />
+        <StatTile
+          title="有效購買的客戶"
+          icon={<UserOutlined />}
+          color={TILE.orange}
+          loading={report.isLoading}
+          value={overall?.client_count ?? '—'}
+        />
+      </div>
 
       <Card title="各治療師續課率">
         {charted.length === 0 ? (
