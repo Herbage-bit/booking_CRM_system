@@ -12,9 +12,11 @@ import './lib/dayjs'
 
 // 主題色 #0066FF；上排用主題藍、側邊欄用深藍（選中的項目用主題藍）
 const theme: ThemeConfig = {
-  token: { colorPrimary: '#0066ff', borderRadius: 6 },
+  token: { colorPrimary: '#0066ff', borderRadius: 8 },
   components: {
     Layout: { headerBg: '#0066ff', siderBg: '#0b2f6b' },
+    // 卡片圓角大一點、標題列高一點；陰影在 index.css（.app-content .ant-card）
+    Card: { borderRadiusLG: 12, headerHeight: 60 },
     Menu: {
       // 側邊欄選單字放大
       fontSize: 16,

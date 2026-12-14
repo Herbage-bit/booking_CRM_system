@@ -86,7 +86,7 @@ function AppShell() {
           defaultOpenKeys={['clients-menu']}
           onClick={({ key }) => navigate(key)}
           items={[
-            { key: '/calendar', icon: <CalendarOutlined />, label: '日曆' },
+            { key: '/calendar', icon: <CalendarOutlined />, label: '預約排程' },
             {
               key: 'clients-menu',
               icon: <TeamOutlined />,
