@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # 接受哪些網域的 Google 帳號（逗號分隔）。Google Workspace 帳號看 ID token 的 hd；
     # 一般帳號（沒有 hd）只接受 gmail.com，其他信箱的歸屬不由 Google 管理
     google_allowed_domains: str = "gmail.com"
+    # CloudFront 轉給後端時帶的密碼 header（X-Origin-Verify）。有設定時，沒帶或不符的請求一律 403，
+    # 擋掉繞過 CloudFront 直接連 EC2 的請求（CloudFront 的 IP 範圍所有 distribution 共用，只限 IP 不夠）。
+    # 留白 = 不檢查（本機開發）。上 AWS 放 SSM Parameter Store，與 CloudFront origin 的自訂 header 相同
+    origin_secret: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

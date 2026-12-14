@@ -1,6 +1,8 @@
+import hmac
 import logging
+from collections.abc import Awaitable, Callable
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -24,6 +26,19 @@ if settings.cors_origin_list:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+ORIGIN_HEADER = "X-Origin-Verify"
+
+
+# 只接受經過 CloudFront 的請求（settings.origin_secret 的說明）。最後加的 middleware 在最外層，
+# 所以這個檢查比 CORS 先執行。每次請求才讀設定，pytest 可以在執行中切換
+@app.middleware("http")
+async def require_origin_secret(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    secret = settings.origin_secret
+    if secret and not hmac.compare_digest(request.headers.get(ORIGIN_HEADER, "").encode(), secret.encode()):
+        return JSONResponse(status_code=403, content={"code": 403, "message": "請透過正式網址連線"})
+    return await call_next(request)
+
 
 # 錯誤回應一律是 {"code": ..., "message": ...}，前端直接顯示 message
 app.add_exception_handler(BusinessError, business_error_handler)

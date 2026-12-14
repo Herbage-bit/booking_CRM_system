@@ -32,8 +32,11 @@ tibame_finalProject/
 │  │  ├─ schemas.py          Pydantic 請求模型（回應直接回傳 view 的欄位）
 │  │  └─ routers/            auth、masters、employees（員工管理）、bookings、clients、purchases（退費）、reports
 │  ├─ tests/                 pytest（錯誤代碼解析、讀取與不會寫入的 API）
-│  ├─ requirements.txt       全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
-│  └─ .env.example           範本；.env 不進 git
+│  ├─ requirements.txt       執行期套件（Docker image 只裝這份），全部鎖定版本（含間接依賴）；升級時跑過 pytest 再用 pip freeze 更新
+│  ├─ requirements-dev.txt   pytest 等開發用套件（先 -r requirements.txt），本機 venv 與 CI 裝這份
+│  ├─ Dockerfile             後端 image（見 4-5）；.dockerignore 排除 .env、tests、venv
+│  ├─ .env.example           範本；.env 不進 git
+│  └─ .env.docker.example    docker compose 用：覆蓋 .env 的連線字串（SQL 驗證、host.docker.internal）與 AUTH_MODE
 ├─ frontend/                 React + Vite + TypeScript
 │  ├─ src/
 │  │  ├─ api/                client.ts（fetch 包裝、錯誤）、types.ts、queries.ts（TanStack Query hooks）
@@ -53,8 +56,9 @@ tibame_finalProject/
 │  │                         mock.ts（開發用假資料）、identity.ts（LINE ID token，尚未接 LIFF SDK）
 │  ├─ liff.html              客戶入口（與 index.html 分開打包）
 │  └─ vite.config.ts         開發時 /api 代理到後端 :8000；兩個入口（index.html、liff.html）
+├─ docker-compose.yml        後端 API 容器（只有 api 一個服務；前端、資料庫不在容器裡）
 ├─ db/deploy.ps1             依部署順序建資料庫（migration → functions → views → SP，可加 seed），本機與 CI 共用
-├─ .github/workflows/ci.yml  PR 檢查：前端 build + oxlint；SQL Server 容器從空資料庫建 schema、灌 seed、跑 pytest
+├─ .github/workflows/ci.yml  PR 檢查：前端 build + oxlint；SQL Server 容器從空資料庫建 schema、灌 seed、跑 pytest；建後端 image 並啟動檢查
 ├─ .claude/launch.json       預覽用的啟動設定（前端、後端）
 └─ .gitignore                新增：.venv、node_modules、.env、dist 等
 ```
@@ -82,7 +86,7 @@ tibame_finalProject/
 ### 4-1. 連線與呼叫方式
 
 - `autocommit=True`：transaction 由 SP 自己管理。
-- 連線字串放 `.env`，本機用 Windows 驗證（`Trusted_Connection=yes`），之後上 AWS 改成帳號密碼。
+- 連線字串放 `.env`，本機 venv 可用 Windows 驗證（`Trusted_Connection=yes`）或 `booking_app_api`；容器裡（Linux）只能用帳號密碼（4-5）。
 - SP 的 OUTPUT 參數：pyodbc 不支援，改用一個 batch：`DECLARE @id BIGINT; EXEC dbo.usp_create_booking ..., @booking_id = @id OUTPUT; SELECT @id;`
 - ODBC 連線預設 `QUOTED_IDENTIFIER ON`，不會遇到 sqlcmd 的那個問題。
 - 讀取只 `SELECT` view / function，不碰 base table（為階段 3 只授權 view 做準備）。
@@ -167,6 +171,19 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | GET | `/settlements/day` | `vw_client_purchased`、`vw_revenue_detail`、`vw_daily_settlement_details` | 每日結帳：`?on`（日期，必填）`&clinic_id`（管理員必填，其他人是自己的分院）。回傳當天的購買與退費明細 `items`（退費記負數，認列在退費時間）、合計 `total`（`sales`、`refunds`、`net`，與營收報表同一套規則）、結帳紀錄 `settlement`（還沒結帳為 null） | ✅
 | GET | `/settlements` | `vw_daily_settlement_details` | 結帳紀錄，新到舊：`?clinic_id&from&to`（結帳日，前含後不含）`&limit`（預設 90） | ✅
 | POST | `/settlements` | `usp_settle_daily` | 結帳：`clinic_id`、`settled_on`、`short_amount`（0 = 金額無誤，> 0 = 短少）；系統金額由 SP 計算。一天只能結一次（51305）、不能結今天以後（51303）；非管理員只能結自己的分院（403）；回 201 與結帳紀錄 | ✅
+
+### 4-5. Docker
+
+只有後端 API 包成 image：前端 `vite build` 是靜態檔，放 S3 + CloudFront；資料庫用 RDS 或官方的 `mcr.microsoft.com/mssql/server`，都不需要自己的 image。EC2 上也不放 Nginx：HTTPS、壓縮、路徑分流由 CloudFront 做，只讓 CloudFront 進來由 Security Group 加上來源檢查（下面）做（討論見 `blueprint_revised.md` 第 10 節）。
+
+- **image**（`backend/Dockerfile`）：`python:3.13-slim-bookworm` + Microsoft ODBC Driver 18（另裝 `libgssapi-krb5-2`，沒裝的話第一次連線時 driver 載入失敗）+ `requirements.txt` + `app/`，約 250 MB。以 uid 10001 的非 root 使用者執行；`uvicorn app.main:app`，worker 數由 `WEB_CONCURRENCY`（預設 2）決定。換更大的機器不要直接設成 vCPU 數：這個 app 大部分時間在等資料庫，瓶頸通常在資料庫（RDS db.t3.small、Express 版最多 4 核），worker 越多只是同時打到資料庫的連線越多。先用壓力測試（k6、Locust）看 API 容器與資料庫的 CPU：API 的 CPU 滿、資料庫還閒才加 worker；資料庫滿了要先改 SQL 或升級資料庫。要擴充優先加機器（ALB 後面多個容器），不是換大機器。
+- **連線池**：`db.py` 的 `pyodbc.pooling = True` 在 Windows 直接生效，Linux 的 unixODBC 還要在 `/etc/odbcinst.ini` 加 `[ODBC] Pooling=Yes`（Dockerfile 已加），否則每個請求都重新連線（TCP + TLS + 登入）。本機實測每次查詢 198 ms → 1.3 ms。driver 區段設 `CPTimeout=60`：閒置超過 60 秒的連線不再沿用。資料庫端把連線斷掉（實測 `KILL` 掉所有 `booking_app_api` 的 session）後，下一個請求照常成功，不會拿到壞掉的連線。
+- **設定**全部在執行時以環境變數帶入（`config.py` 本來就讀環境變數，沒有 `.env` 也可以），image 裡沒有任何機密。`AUTH_MODE` 預設 `jwt`，正式環境不設 dev。
+- **時區**：`TZ=Asia/Taipei`。`deps.py` 以 `date.today()` 判斷在職，容器預設 UTC 會在每天 0–8 點差一天。
+- **HEALTHCHECK**：每 30 秒打 `/api/health`（會查一次資料庫）；有設 `ORIGIN_SECRET` 時帶同一個 header。
+- **來源檢查**（`ORIGIN_SECRET`，`main.py` 的 middleware）：有設定時，沒帶或不符 header `X-Origin-Verify` 的請求一律 403「請透過正式網址連線」，包括 `/auth/login`、`/health`。CloudFront 的 origin 設同一個自訂 header。CloudFront 的 IP 範圍所有 distribution 共用，Security Group 只限 IP 擋不住別人的 distribution。本機留白 = 不檢查。
+- **本機**（`docker-compose.yml`）：設定讀 `backend/.env`，再以 `backend/.env.docker` 覆蓋。容器是 Linux，不能用 Windows 驗證：SQL Server 要開混合驗證與 TCP 1433，以 `booking_app_api` 連 `host.docker.internal,1433`，所以本機就會用到正式環境的權限帳號。
+- **CloudFront → EC2 這段走 HTTP**（已知取捨）：這段經過外部網路、未加密，但大部分走 AWS 骨幹。要改成 HTTPS，EC2 上要有綁網域的憑證（Nginx 或 Caddy + Let's Encrypt，以 Cloudflare DNS 驗證），展示專題先不做。
 
 ---
 
@@ -282,13 +299,14 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 | 13 | 資料庫帳號：login `booking_app_api` / user `app_api`（員工後台，只授權後端用到的 view / function / SP）、login `booking_client_api` / user `client_api`（LIFF，尚未授權）；後端改用 `booking_app_api` 連線 | ✅（本機；AWS 部署時再建） |
 | 14 | 新增治療紀錄對話框（治療紀錄頁）；每日結帳（DB V013：`daily_settlement`、`usp_settle_daily`、`vw_daily_settlement_details`） | ✅ |
 | 15 | 客戶 LIFF 前端：第二個入口 `liff.html`，綁定與我的預約兩個畫面（見 5-7） | 前端（假資料）✅；後端 API、LIFF SDK 待做 |
+| 16 | 後端 Docker 化：`backend/Dockerfile`、`docker-compose.yml`、來源檢查 `ORIGIN_SECRET`、CI 建 image（見 4-5） | ✅（本機；推 ECR 與部署在 AWS 階段） |
 
 ### 本機啟動
 
 ```powershell
 # 第一次：建立 venv、安裝套件、複製設定
 python -m venv backend\.venv
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+backend\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
 Copy-Item backend\.env.example backend\.env
 npm --prefix frontend install
 
@@ -298,6 +316,11 @@ npm --prefix frontend run dev        # http://localhost:5173
 
 # 測試
 cd backend; .venv\Scripts\python.exe -m pytest
+
+# 後端改用容器跑（第一次先 Copy-Item backend\.env.docker.example backend\.env.docker 並填密碼；見 4-5）
+docker compose up -d --build         # http://localhost:8000，與 venv 的 uvicorn 擇一
+docker compose logs -f api
+docker compose down
 
 # 重建所有 function / view / SP（改了 repeatable 之後）
 ./db/deploy.ps1
@@ -309,6 +332,7 @@ cd backend; .venv\Scripts\python.exe -m pytest
 - 前端：`npm ci` → `npm run build`（`tsc -b` + `vite build`）→ `npx oxlint`。
 - 資料庫與後端：起 SQL Server 2025 容器（定序 `Chinese_Taiwan_Stroke_CI_AS`、時區台北），以 `db/deploy.ps1 -Seed` 從空資料庫建出全部物件並灌 seed；再跑一次，重建所有 repeatable 並重跑這個 PR 新增或修改的 migration，確認可重複執行；最後跑 pytest。舊的 migration 不整批重跑（例如 V002 引用的 `booking.operator` 在 V005 已刪除）。SA 密碼每次隨機產生，不進 repo。
 - pytest 在 CI 設 `REQUIRE_DB=1`：連不上資料庫算失敗，不會因為全部略過而顯示通過。
+- 後端 image：`docker build` 後啟動容器（不接資料庫），檢查 API 有回應、ODBC Driver 18 已安裝且相依的函式庫齊全、連線池已打開、時區是台北、不是 root。推到 ECR 留到部署（CD）再做。
 
 API 文件：後端啟動後開 `http://localhost:8000/docs`。
 
@@ -374,6 +398,8 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-09 | `usp_bind_client_line` 改寫（依使用者版本，邏輯不變，51405、51406 訊息改寫）；新增 `vw_client_booking_check`：客戶查自己已預約（`booked`）的課，建在 `vw_booking_detail` 上再 join `client` 取 `line_id`，欄位只有 `booking_id`、`line_id`、客戶、時段所在分院、療程名稱、治療師、起訖與預約時間，後端以 `WHERE line_id = ?` 篩選。`setup_logins.sql`：`role_client` 加上這個 view 的 `SELECT`。後端 LIFF API 與前端尚未做 |
 | 2026-12-09 | 客戶 RLS（DB）：新增 `db/repeatable/rls/rls_client.sql`，原則 `pol_client_line` 以 FILTER 述詞 `fn_rls_client(line_id)` 掛在 `dbo.client`，`client_api` 只看得到 `SESSION_CONTEXT(N'line_id')` 那位客戶的列（沒設定就看不到），`app_api`、`dbo` 放行；`booking` 靠 `vw_client_booking_check` 的 INNER JOIN `client` 間接過濾。`usp_bind_client_line` 加 `WITH EXECUTE AS OWNER`（綁定前看不到自己的列）。`deploy.ps1` 在 SP 之後執行 `repeatable/rls`；`CLAUDE.md` 加上述詞函式 `SCHEMABINDING` 的例外。本機以 `EXECUTE AS USER` 實測 dbo、`app_api`、`client_api`（未設定 / 設定 line_id、改 read_only 的值、綁定 SP），pytest 150 個全過 |
 | 2026-12-09 | 客戶 LIFF 前端（步驟 15）：新增第二個入口 `liff.html` 與 `src/liff/`（綁定、我的預約兩個畫面，不用路由），`vite.config.ts` 以 `build.rolldownOptions.input` 打包兩個入口；LIFF 只載入自己的程式與共用的 React / Ant Design，不含日曆、報表。後端 `/api/liff` 還沒做，開發模式用假資料（`VITE_LIFF_MOCK=false` 改打後端，正式打包一律打後端）；預計的 API 與型別見 5-7、`src/liff/api.ts`。還沒接 LIFF SDK。瀏覽器以手機尺寸實測：空白送出、姓名不符（51404）、電話含橫線仍綁定成功、重新整理保留綁定、重設綁定；員工後台登入頁不受影響；`tsc -b`、`oxlint`、build 通過 |
+| 2026-12-13 | 後端 Docker 化（步驟 16，見 4-5）：新增 `backend/Dockerfile`（Python 3.13 slim + ODBC Driver 18，非 root、`TZ=Asia/Taipei`、HEALTHCHECK）、`backend/.dockerignore`、`docker-compose.yml`（只有 api）、`backend/.env.docker.example`。`requirements.txt` 拆出 `requirements-dev.txt`（pytest、httpx、watchfiles），image 只裝執行期套件，本機與 CI 改裝 dev 那份。新增設定 `ORIGIN_SECRET`：有設定時只接受帶正確 `X-Origin-Verify` 的請求（給 CloudFront 用）。不放 Nginx。CI 新增 docker job。pytest 新增 `test_origin_secret.py` 5 個（共 155 個）。本機實測：容器以 `booking_app_api` 連本機 SQL Server，登入與查詢正常；`AUTH_MODE=jwt` 下 dev header 回 401；來源檢查沒帶 header 403、帶了 200；HEALTHCHECK 為 healthy |
+| 2026-12-13 | 後端 image 打開 unixODBC 連線池：`/etc/odbcinst.ini` 加 `[ODBC] Pooling=Yes`、driver 區段 `CPTimeout=60`。原本 `pyodbc.pooling = True` 在 Linux 不生效，容器裡每個請求都重新連線，每次查詢 198 ms，打開後 1.3 ms。實測資料庫端 `KILL` 掉連線後請求照常成功。CI 的 docker job 加上檢查 |
 | 2026-12-14 | 側邊欄的「日曆」改名為「預約排程」（`/calendar` 路由不變） |
 | 2026-12-14 | 預約排程頁美化（見 5-2）：自訂工具列（前後切換、跳日期、日 / 週 `Segmented`、重新整理）取代 react-big-calendar 內建的；卡片標題「預約排程」加上各狀態時段數；滑鼠移上去改用 Popover（週檢視放右邊、日檢視放上面，點下去收起）；重新查詢時 Spin；週末標題紅字、整欄淡灰底；半小時格線改虛線；現在時間紅線加圓點；時段框加陰影與滑鼠移上去浮起。全域：圓角 6 → 8，卡片圓角 12、加淡陰影。瀏覽器實測週 / 日檢視、跳下一天、Popover 位置與點擊後收起、開抽屜，客戶列表頁的卡片 |
 | 2026-12-14 | 客戶、員工管理、報表頁美化（見 5-3 ～ 5-5）：新增共用元件 `PersonAvatar`（姓名前的圓形頭像，取第一個字；`lib/therapistColors.ts` 加 `personColor`）與 `StatTile`（報表數字卡）。客戶列表加頭像、筆數、LINE 標籤圖示；客戶頁頁首改成大頭像 + 姓名 + 摘要（病歷號・性別・年齡・初診日），基本資料只留電話、email、生日；員工管理合併姓名與帳號、email 與電話，操作改圖示，消除水平捲動；報表的數字改成數字卡、分頁加圖示，修正退費 0 時顯示「$-0」。全域：表格表頭淡灰底、滑過的列淡藍。瀏覽器實測客戶列表、客戶頁、員工管理、報表三個分頁 |

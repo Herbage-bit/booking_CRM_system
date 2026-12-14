@@ -12,6 +12,7 @@ dist/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 # 編輯器
 .vscode/
