@@ -1,0 +1,69 @@
+# 後端 API 容器（前端放 S3 + CloudFront、資料庫是本機 SQL Server / RDS / 資料庫 EC2，都不在這裡）。
+# compose 是「怎麼啟動容器」的說明書，這份檔案等於：
+#   docker build -t booking-api:local ./backend
+#   docker run -d --env-file backend/.env --env-file backend/.env.docker -p 8000:8000 \
+#     --add-host host.docker.internal:host-gateway --restart unless-stopped \
+#     --log-opt max-size=10m --log-opt max-file=3 booking-api:local
+# 寫成檔案就不用每次記參數，設定也跟程式一起進 git。
+#
+# 常用指令：
+#   docker compose up -d --build   build（改過程式時）並在背景啟動
+#   docker compose ps              看狀態（含 healthy / unhealthy）
+#   docker compose logs -f api     持續看 log，Ctrl+C 離開（不會停掉容器）
+#   docker compose down            停止並刪除容器與網路（image 保留）
+#
+# 上 AWS：EC2 上的 compose 改用 ECR 的 image（不 build），設定由 SSM Parameter Store 產生，見 blueprint_revised.md 第 10 節。
+services:
+  # 服務名稱：docker compose logs api 用這個名字；實際的容器名稱會加上專案名稱（資料夾名），即 tibame_finalproject-api-1。
+  # compose 會自動建立內部網路 tibame_finalproject_default，之後多加服務時可以直接用服務名稱互連（例如 http://api:8000）
+  api:
+    # 兩個一起寫 = 從 ./backend build（使用裡面的 Dockerfile 與 .dockerignore），結果命名為 booking-api:local。
+    # up 只在 image 不存在時 build，改過程式要加 --build。
+    # 上 EC2：拿掉 build，image 改成 ECR 的位址與版本（例如 <帳號>.dkr.ecr.ap-northeast-1.amazonaws.com/booking-api:<commit>），
+    # 用 docker compose pull 下載；EC2 上不 build，跑的就是 CI 推上去、測過的那個 image
+    build: ./backend
+    image: booking-api:local
+
+    # 設定：compose 在電腦上讀這兩個檔案，轉成容器的環境變數（容器裡沒有任何 .env 檔，程式由 app/config.py 讀環境變數）。
+    # 後面的檔案蓋掉前面的：.env 是本機 venv 原本的設定，.env.docker 只寫容器要不一樣的地方
+    # （容器是 Linux，不能用 Windows 驗證，連線字串改成 SQL 驗證、Server=host.docker.internal；AUTH_MODE=jwt）。
+    # 範本是 backend/.env.docker.example。
+    # 注意：值裡的 $ 會被 compose 當成變數替換（沒加引號或用雙引號都會，$ 後面那段變成空字串，只出一個警告），
+    # 密碼含 $ 時要用單引號包起來：PWD='pa$word'
+    env_file:
+      - path: backend/.env
+      # 檔案不存在也不報錯。例如 EC2 上沒有 .env、或你還沒建立 .env.docker，compose 照樣能啟動，只是少了那些設定。
+        required: false
+      - path: backend/.env.docker
+        required: false
+
+    # 主機的 port:容器的 port。右邊是 uvicorn 實際聽的 8000（Dockerfile 的 EXPOSE / CMD）。
+    # ${API_PORT:-8000}：compose 自己的變數替換，有設 API_PORT 就用它，否則 8000（與本機 venv 的 uvicorn 相同，前端 Vite 代理到這裡）；
+    # 值來自終端機的環境變數或專案根目錄的 .env（不是上面的 env_file）。兩個要同時跑時：API_PORT=8010 docker compose up -d
+    # 沒寫 IP = 主機所有網路介面都開放，同一個網路的其他電腦也可能連得到；只給自己用可寫成 "127.0.0.1:${API_PORT:-8000}:8000"。
+    # EC2 上要讓 CloudFront 連進來，維持開放，由 Security Group 限制來源
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+    # 在容器的 /etc/hosts 加一筆 host.docker.internal → 主機（host-gateway 是 Docker 提供的特殊值）。
+    # 容器裡的 localhost 是容器自己，要連電腦上的 SQL Server 得用這個名稱（.env.docker 的 Server=host.docker.internal,1433）。
+    # Docker Desktop 本來就有，這行是讓 Linux 上也能用；EC2 上資料庫是 RDS / 另一台 EC2，用不到，留著沒有影響
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # 程式結束時自動重啟：no（預設，不重啟）/ on-failure（異常結束才重啟）/ always（一律重啟）/
+    # unless-stopped（同 always，但手動 docker compose stop 的不會再自己起來）。
+    # EC2 關機再開機時，Docker 服務啟動後會自動把容器拉起來（前提是 Docker 服務設成開機啟動），展示前不用登入手動啟動。
+    # 與 HEALTHCHECK 無關：unhealthy 不會觸發重啟，只有程式結束才會
+    restart: unless-stopped
+
+    # 容器的輸出（uvicorn 存取紀錄、錯誤）由 json-file 寫成主機上的檔案，docker compose logs 讀的就是它。
+    # 預設沒有大小上限，會一直長到塞滿硬碟（EC2 的 EBS）；這裡每個檔案滿 10 MB 換新檔、最多留 3 個，一個容器最多 30 MB。
+    # 之後要送到 CloudWatch 可把 driver 改成 awslogs（log 就不在本機）
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # 沒寫 healthcheck：沿用 Dockerfile 的 HEALTHCHECK。只有一個服務，不需要 depends_on

@@ -1,0 +1,17 @@
+# 開發與測試用套件（本機 venv、CI 裝這份）；Docker image 不裝。版本規則同 requirements.txt。
+-r requirements.txt
+
+# ---- 直接使用 ----
+pytest==9.2.0
+httpx==0.29.0
+# uvicorn --reload 需要
+watchfiles==1.3.0
+
+# ---- 間接依賴 ----
+certifi==2026.11.20
+colorama==0.4.6; sys_platform == "win32"
+httpcore==1.0.9
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0

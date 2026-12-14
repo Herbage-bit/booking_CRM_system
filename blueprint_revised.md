@@ -459,3 +459,107 @@ API-.->|MessageAPI: 推播通知|server-.->user
 
 ### 9. 提問
 1. 老師預計AWS部署的時間要花多久?
+
+### 10. 2026/12/13 AWS架構討論
+
+> 本節記錄 2026/12/13 的討論結果。前提與第 5 節「整合AWS架構」不同：**只在展示時開啟**，不是 24 小時運行。第 5 節保留原內容。
+
+#### 1. 前提
+- 只在展示時開啟約 1–2 小時，其餘時間關機或刪除。費用以「每次展示的費用 + 閒置時的固定費用」估算，不是 24 小時的月費。
+- 在這個前提下，RDS 與 EC2 自管 SQL Server 的價差只剩幾毛到一兩美元，省錢不再是選擇的依據。兩種方式都做，當作對照展示。
+
+#### 2. 兩種展示方式
+
+**共通（兩種方式相同）**
+- 前端：S3 + CloudFront（同第 5 節）。
+- 後端：一台 EC2 以 docker compose 執行 FastAPI 容器（不放 Nginx，見第 5 小節），綁定 **Elastic IP**，開關機後 public IP 不變，CloudFront 的 origin 不用改。
+  - 只讓 CloudFront 進來：Security Group 只開給 CloudFront 的 managed prefix list（`com.amazonaws.global.cloudfront.origin-facing`），再由後端檢查 CloudFront 帶的密碼 header（`ORIGIN_SECRET` / `X-Origin-Verify`）。CloudFront 的 IP 範圍所有 distribution 共用，只限 IP 擋不住別人的 distribution。
+  - CloudFront → EC2 這段走 HTTP（已知取捨）：這段經過外部網路、未加密，但大部分走 AWS 骨幹。要改成 HTTPS，EC2 上要有綁網域（例如 `api.herbage.dev`）的憑證，ACM 的憑證只能掛在 CloudFront、ALB 等 AWS 服務上，不能裝在 EC2，要另外用 Let's Encrypt（以 Cloudflare DNS 驗證）搭配 Nginx 或 Caddy。展示專題先不做，列為加分項。
+- 兩種方式**共用這台後端 EC2**：資料庫連線字串放在 SSM Parameter Store，切換方式時改參數再重啟容器。
+
+**方式 1：2 台 EC2（後端 + 自管 SQL Server），EventBridge 呼叫 SSM 定時備份**
+- 資料庫 EC2 至少 t3.small（SQL Server on Linux 至少需要 2 GB 記憶體，t3.micro 跑不動）。以容器執行 `mcr.microsoft.com/mssql/server`，設 `MSSQL_PID=Express`（與 CI 相同，不需另付授權費），資料目錄掛在 EBS。
+- Security Group 只開 1433 給後端 EC2。後端以 **private IP** 連線，開關機不會變。
+- 時區：容器設 `TZ=Asia/Taipei`。
+- 有完整的 sysadmin 權限，`db/security/setup_logins.sql` 照本機的方式執行。
+- 備份流程：
+  ```
+  EventBridge Scheduler（每天 03:00，Asia/Taipei）
+    → SSM Run Command（universal target 直接呼叫 SendCommand，不需要 Lambda）
+        在資料庫 EC2 上執行備份腳本：
+        1. sqlcmd BACKUP DATABASE booking_sys TO DISK
+        2. aws s3 cp 上傳 S3（走 S3 gateway endpoint，免費）
+        3. 失敗時 aws sns publish 通知
+    → S3 lifecycle：保留 7 天後自動刪除
+  ```
+  - 資料庫 EC2 掛有 S3 寫入權限的 IAM role，不在機器上放金鑰。
+  - Express 沒有 SQL Agent，也不支援備份壓縮。
+  - 不讓 Lambda 直接連資料庫執行 `BACKUP`：`.bak` 會寫在資料庫 EC2 的硬碟上，Lambda 拿不到檔案。
+  - 資料庫 EC2 要能連到 SSM 的端點（public IP，或付費的 VPC interface endpoint），**待決定**。
+- 展示時：手動觸發一次排程（或把排程時間設在展示期間），現場看到 S3 多出一個備份檔。
+
+**方式 2：1 台 EC2（後端）+ RDS for SQL Server（Express），使用 RDS 的備份服務**
+- RDS 設定同第 5 節：private subnet、儲存加密，時區在建立時設 `Taipei Standard Time`（從快照還原會沿用，還原後以 `SELECT SYSDATETIME()` 確認）。
+- 備份使用 RDS 內建的自動備份與快照。RDS 每次只存在一兩個小時，看不到每日自動備份實際執行，展示方式：
+  1. 備份設定（備份時段、保留天數）
+  2. 快照清單
+  3. 時間點還原（point-in-time restore）：還原到幾分鐘前的狀態
+
+#### 3. 展示前後的開關流程
+
+| | 展示前 | 展示後 |
+|---|---|---|
+| 後端 EC2 | 開機 | 關機（保留 Elastic IP） |
+| 資料庫 EC2（方式 1） | 開機，啟用備份排程 | 停用備份排程，關機 |
+| RDS（方式 2） | 從快照還原（預留 10–30 分鐘） | 刪除，同時建立最終快照，不保留自動備份 |
+
+**EC2**
+- 關機後**不是完全不收費**：執行個體時數不收，但 EBS 與 Elastic IP 照收（Elastic IP 只要配著就收費）。
+- 資料庫 EC2 關機時，EventBridge 照樣會觸發，SSM 找不到執行個體而失敗，所以展示完要停用排程。
+
+**RDS：不用「停止」，改用「刪除 + 快照」**
+- RDS 停止最多 7 天，之後 AWS 會自動啟動並開始計費。刪除後只剩快照的儲存費（依實際資料量，這個資料庫一個月約幾分錢）。
+- 刪除時：
+  - 先關閉 Deletion protection。
+  - 選「建立最終快照」，這就是下次要還原的快照，不用另外先拍。
+  - 選「不保留自動備份」，否則會計費到保留期滿。
+  - 快照不會自動過期，舊的要自己刪。
+- 還原時：
+  - 用**同一個識別名稱**還原，連線位址不變，後端連線字串不用改。
+  - 手動指定 subnet group、security group、option group（匯入 `.bak` 用的 `SQLSERVER_BACKUP_RESTORE`）、parameter group，以及不開放公開存取；沒指定會套用預設值。
+  - 快照包含 `master`，資料庫 login 會一起還原，不會產生孤兒 user，不用重跑 `setup_logins.sql`。
+- 想每次都從同一份乾淨資料開始：固定從同一個快照還原，刪除時不建最終快照。
+- AWS CLI：
+  ```
+  # 刪除並建立最終快照（快照名稱不可重複，加上日期）
+  aws rds delete-db-instance --db-instance-identifier booking-db --final-db-snapshot-identifier booking-db-20261213 --delete-automated-backups
+
+  # 從快照還原（SUBNET_GROUP、SG_ID、OPTION_GROUP 換成實際設定）
+  aws rds restore-db-instance-from-db-snapshot --db-instance-identifier booking-db --db-snapshot-identifier booking-db-20261213 --db-instance-class db.t3.small --db-subnet-group-name SUBNET_GROUP --vpc-security-group-ids SG_ID --option-group-name OPTION_GROUP --no-publicly-accessible
+
+  # 查詢狀態，available 即可使用
+  aws rds describe-db-instances --db-instance-identifier booking-db --query "DBInstances[0].DBInstanceStatus"
+  ```
+
+**定時工作**：關機期間每日備份、18:00 預約提醒都不會執行，展示時手動觸發。
+
+#### 4. 費用概估（東京區）
+
+| 項目 | 費用 |
+|---|---|
+| 閒置時（每月） | EBS 兩台約 USD 3–5、Elastic IP 約 3.6、RDS 快照與 ECR、S3 合計約 1 以內，**共約 USD 8–10** |
+| 每次展示 1–2 小時 | EC2 兩台加 RDS，**不到 USD 1** |
+
+> 實際以 AWS Pricing Calculator 與帳單為準。很長一段時間不展示時，EC2 也可以建立 AMI 後刪除，省下 EBS 與 Elastic IP 的費用。
+
+#### 5. 討論過、不採用的做法
+- **API 全部放 Lambda**：Lambda 要連資料庫就得放進 VPC，放進 VPC 後連不到外網；但 Google 登入（抓公鑰驗證 ID token）、LINE 推播都要對外連線，需要 NAT Gateway（每月 USD 32 起）或自己維護 NAT instance。另外 Lambda 要打包 ODBC driver，只能用容器映像，冷啟動約 2–5 秒，LIFF 第一次開啟會明顯變慢。
+- **用 EC2 本身的 cron / systemd timer 排程備份**：可行且最簡單（Amazon Linux 2023 預設沒有 cron，需安裝 `cronie` 或改用 systemd timer，並設定台北時區）。缺點是排程分散在各台機器、沒有執行時不會通知。選 EventBridge 是為了集中管理，也較能展示 AWS 服務的整合。
+
+- **EC2 上放 Nginx 反向代理**：Nginx 常見的用途（HTTPS、壓縮、快取、依路徑分流到多個服務）在這個架構裡都由 CloudFront 做；只讓 CloudFront 進來由 Security Group + 密碼 header 做；後端只有一個服務。留著只多一個要維護的容器與設定檔。之後若要讓 CloudFront → EC2 走 HTTPS，才加一個反向代理負責憑證。
+
+#### 6. 待辦
+- 決定資料庫 EC2 連 SSM 的方式（public IP 或 VPC interface endpoint）。
+- 架構圖（`images/`、`.drawio`）依本節更新。
+- `system_layout.md` 的時區說明補上 EC2 版的做法（容器設 `TZ`）。後端容器 ✅ 已完成（image 內設 `TZ=Asia/Taipei`，見 `system_layout.md` 4-5）；資料庫 EC2 的容器部署時再補。
+- 後端 EC2 的執行個體中繼資料（IMDS）設成**只接受 IMDSv2、hop limit = 1**：容器裡的程式（不論是否 root）就拿不到這台 EC2 的 IAM 角色臨時憑證。容器以非 root 執行擋不住這件事。

@@ -1,0 +1,11 @@
+# image 只需要 requirements.txt 與 app/（見 Dockerfile）；其餘一律排除，特別是 .env（機密在執行時帶入）
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+requirements-dev.txt
+Dockerfile
+.dockerignore
