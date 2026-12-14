@@ -13,11 +13,16 @@ from .config import settings
 from .deps import get_operator
 from .errors import BusinessError, business_error_handler
 from .routers import auth as auth_router
-from .routers import bookings, clients, employees, masters, purchases, reports, settlements
+from .routers import bookings, clients, employees, liff, masters, purchases, reports, settlements
 
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="自費物理治療預約與客戶管理系統 API")
+
+if settings.line_channel_id and not settings.client_db_connection_string:
+    logging.getLogger(__name__).warning(
+        "已設定 LINE_CHANNEL_ID 但沒有 CLIENT_DB_CONNECTION_STRING：LIFF 沿用員工的資料庫連線，只限本機開發"
+    )
 
 if settings.cors_origin_list:
     app.add_middleware(
@@ -91,3 +96,6 @@ _data_routers = (
 )
 for _router in _data_routers:
     app.include_router(_router, prefix="/api", dependencies=_login_required)
+
+# 客戶（LINE LIFF）：不用員工登入，身分是 LINE ID token（routers/liff.py），資料庫用客戶的帳號
+app.include_router(liff.router, prefix="/api")
