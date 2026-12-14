@@ -287,13 +287,16 @@ def test_therapy_record_overview_matches_client_records(client):
     """總覽的堂數與最新紀錄，要和單一客戶的治療紀錄一致"""
     rows = client.get("/api/clients/therapy-records", params={"clinic_id": 1}).json()
     assert rows and all(r["clinic_visit"] == 1 for r in rows)
-    with_record = next(r for r in rows if r["latest_booking_id"] is not None)
-    records = client.get(f"/api/clients/{with_record['client_id']}/therapy-records").json()
-    assert with_record["completed_count"] == len(records)
-    assert with_record["missing_count"] == sum(1 for b in records if not b["therapy_record"])
-    latest = next(b for b in records if b["therapy_record"])
-    assert with_record["latest_booking_id"] == latest["booking_id"]
-    assert with_record["latest_therapy_record"] == latest["therapy_record"]
+    # 乾淨的 seed（CI）沒有任何治療紀錄：優先挑有紀錄的客戶，沒有就挑有完課的，兩種情況都要對得上
+    row = next((r for r in rows if r["latest_booking_id"] is not None), None) or next(
+        r for r in rows if r["completed_count"]
+    )
+    records = client.get(f"/api/clients/{row['client_id']}/therapy-records").json()
+    assert row["completed_count"] == len(records)
+    assert row["missing_count"] == sum(1 for b in records if not b["therapy_record"])
+    latest = next((b for b in records if b["therapy_record"]), None)
+    assert row["latest_booking_id"] == (latest["booking_id"] if latest else None)
+    assert row["latest_therapy_record"] == (latest["therapy_record"] if latest else None)
 
 
 def test_therapy_record_overview_order(client):
