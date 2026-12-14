@@ -120,11 +120,50 @@ body {
   padding: 16px 24px;
 }
 
+/* 內容區的卡片：淡邊框加柔和陰影，和灰底分開 */
+.app-content .ant-card {
+  border-color: #eceef1;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.05);
+}
+
 /* ---------- 日曆 ---------- */
 
 .calendar-card .rbc-calendar {
-  height: calc(100vh - 270px);
+  height: calc(100vh - 300px);
   min-height: 560px;
+}
+
+/* 自訂工具列：左邊切換與跳日期、中間日期範圍、右邊日 / 週與重新整理 */
+.calendar-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.calendar-toolbar .calendar-range {
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 頁首摘要：各狀態的時段數 */
+.summary-tag {
+  margin-inline-end: 0;
+  font-weight: 400;
+}
+
+.summary-tag b {
+  margin-left: 2px;
+}
+
+/* 日曆外框：圓角、細邊，和卡片內其他元件一致 */
+.calendar-card .rbc-time-view {
+  border-color: #e6e8eb;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .rbc-time-view .rbc-header,
@@ -151,6 +190,19 @@ body {
 .rbc-current-time-indicator {
   background-color: #ff4d4f;
   height: 2px;
+  overflow: visible;
+}
+
+/* 現在時間的紅線左端加一個圓點 */
+.rbc-current-time-indicator::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff4d4f;
 }
 
 /*
@@ -163,6 +215,15 @@ body {
   color: color-mix(in srgb, var(--tc) 75%, #000);
   border: 1px solid color-mix(in srgb, var(--tc) 35%, #fff);
   border-left: 4px solid var(--tc);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+
+/* 滑鼠移上去微微浮起；疊在相鄰時段上面 */
+.rbc-event.booking-event:hover {
+  z-index: 3;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.14);
 }
 
 /* 已經結束或已完課：灰底灰字，左邊留淡化的治療師色條 */
@@ -174,7 +235,7 @@ body {
 }
 
 /* 選取中的時段：加外框，不改顏色 */
-.booking-event.rbc-selected {
+.rbc-event.booking-event.rbc-selected {
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--tc);
 }
 
@@ -292,4 +353,262 @@ body {
 .rbc-time-header-content .rbc-header {
   padding: 8px 4px;
   font-size: 14px;
+}
+
+/* 格線：整點實線，半小時淡虛線 */
+.rbc-time-content > * + * > * {
+  border-left-color: #eceef1;
+}
+
+.rbc-timeslot-group {
+  border-bottom-color: #e6e8eb;
+}
+
+.rbc-day-slot .rbc-time-slot {
+  border-top: none;
+}
+
+.rbc-day-slot .rbc-time-slot + .rbc-time-slot {
+  border-top: 1px dashed #f0f1f3;
+}
+
+/* 週六、週日：標題換色，整欄淡淡的底色 */
+.weekend-header {
+  color: #cf1322;
+}
+
+.rbc-header.rbc-today .weekend-header {
+  color: inherit;
+}
+
+.rbc-day-slot.weekend-col {
+  background: #fbfbfc;
+}
+
+/* 時段的 Popover：左邊治療師色條 */
+.event-popover-root .ant-popover-container {
+  border-left: 4px solid var(--tc);
+}
+
+.event-popover {
+  min-width: 180px;
+  font-size: 13px;
+}
+
+.event-popover-time {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.event-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 26px;
+}
+
+.event-popover-key {
+  width: 3em;
+  color: #8c8c8c;
+}
+
+.event-popover-hint {
+  margin-top: 6px;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+/* ---------- 共用：頭像、數字卡、頁首 ---------- */
+
+/* 頭像：淡色底、深色字，顏色由 --ac 帶入 */
+.person-avatar.ant-avatar {
+  flex: none;
+  background: color-mix(in srgb, var(--ac) 16%, #fff);
+  color: color-mix(in srgb, var(--ac) 80%, #000);
+  font-weight: 600;
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.person-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.person-sub {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 0.85em;
+}
+
+/* 卡片標題旁的小字（筆數、說明） */
+.card-subtitle {
+  margin-left: 4px;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 0.875em;
+  font-weight: 400;
+}
+
+/* 數字卡 */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.stat-tile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid #eceef1;
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--sc) 6%, #fff), #fff 60%);
+}
+
+.stat-tile-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sc) 14%, #fff);
+  color: var(--sc);
+  font-size: 22px;
+}
+
+.stat-tile .ant-statistic-content {
+  font-weight: 600;
+}
+
+/* 客戶頁頁首：大頭像 + 姓名 + 一行摘要 */
+.client-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.client-hero-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 1.35em;
+  font-weight: 600;
+}
+
+.client-hero-meta {
+  margin-top: 2px;
+  color: rgba(0, 0, 0, 0.5);
+  font-size: 0.9em;
+  font-weight: 400;
+}
+
+/* 有大頭像的卡片標題列要高一點 */
+.client-hero-card > .ant-card-head {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+/* ---------- 治療紀錄總覽：一位客戶一張卡片 ---------- */
+
+.record-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  transition: opacity 0.2s;
+}
+
+/* 換搜尋條件重新查詢時淡出，避免看起來像卡住 */
+.record-grid.fetching {
+  opacity: 0.55;
+}
+
+.app-content .record-card.ant-card {
+  display: flex;
+  flex-direction: column;
+  box-shadow: none;
+  transition: box-shadow 0.15s, transform 0.15s, border-color 0.15s;
+}
+
+.app-content .record-card.ant-card:hover {
+  border-color: #c9dcff;
+  box-shadow: 0 6px 18px rgba(16, 24, 40, 0.08);
+  transform: translateY(-2px);
+}
+
+.record-card > .ant-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.record-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.record-card-head .ant-tag {
+  margin-inline-end: 0;
+}
+
+.record-card-body {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f8fa;
+  min-height: 92px;
+}
+
+.record-card-meta {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 6px;
+  color: rgba(0, 0, 0, 0.55);
+  font-size: 0.85em;
+}
+
+.record-card-meta .therapist-dot {
+  flex: none;
+  margin-top: 0.4em;
+}
+
+/* 最新一段紀錄最多 4 行，其餘到客戶的治療紀錄頁看 */
+.record-card-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+
+.record-card-by {
+  margin-top: 6px;
+  color: rgba(0, 0, 0, 0.4);
+  font-size: 0.8em;
+}
+
+.record-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: rgba(0, 0, 0, 0.5);
+  font-size: 0.85em;
+}
+
+.record-card-more {
+  color: #0066ff;
 }
