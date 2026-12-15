@@ -128,6 +128,16 @@ class GoogleLoginRequest(BaseModel):
     credential: str = Field(min_length=1, max_length=8192)
 
 
+# ---------- 客戶（LINE LIFF）----------
+
+
+class LiffBind(BaseModel):
+    # 對應 usp_bind_client_line 的 @phone、@client_name（NVARCHAR(20)）。限制長度：超過會被 SQL Server 截斷，
+    # 截斷後的字串可能剛好比對到別人。空白與格式由 SP 檢查（51402、51403）；電話由前端先只留數字
+    phone: str = Field(max_length=20)
+    client_name: str = Field(max_length=20)
+
+
 # ---------- 員工 ----------
 # 長度對應 employee 表的欄位；格式、重複、職位與分院由 SP 檢查（510xx、511xx）
 
