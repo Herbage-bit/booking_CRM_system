@@ -7,6 +7,7 @@
 
 import logging
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import Any
 
 import pyodbc
@@ -44,8 +45,8 @@ def run(sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
 
 def _execute(connection_string: str, sql: str, params: Sequence[Any]) -> list[dict[str, Any]]:
     conn = _connect(connection_string)
+    cursor = conn.cursor()
     try:
-        cursor = conn.cursor()
         cursor.execute(sql, list(params))
         first: list[dict[str, Any]] | None = None
         while True:
@@ -55,6 +56,11 @@ def _execute(connection_string: str, sql: str, params: Sequence[Any]) -> list[di
                 break
         return first or []
     except pyodbc.Error as exc:
+        # 丟棄還沒讀的結果：batch 中間的語句出錯（不是中止 batch 的錯誤）時，後面語句的結果還留在連線上，
+        # Linux 的 unixODBC 連線池取回時不會 reset，下一個拿到這條連線的請求會一直失敗
+        # （Connection is busy with results for another command）
+        with suppress(pyodbc.Error):
+            cursor.cancel()
         business = parse_db_error(exc)
         if business is not None:
             raise business from exc
