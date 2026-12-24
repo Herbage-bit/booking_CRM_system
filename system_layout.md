@@ -28,6 +28,7 @@ tibame_finalProject/
 │  │  ├─ config.py           讀 .env（連線字串、AUTH_MODE、LINE_CHANNEL_ID 等）
 │  │  ├─ db.py               pyodbc 連線、查詢 / 呼叫 SP 的共用函式；客戶（LIFF）用 client_run（客戶的帳號 + SESSION_CONTEXT）
 │  │  ├─ errors.py           SP 錯誤代碼 → HTTP 回應
+│  │  ├─ request_log.py      請求紀錄（來源 IP、方法、路徑、狀態碼、耗時），寫到 stdout
 │  │  ├─ deps.py             目前操作者（JWT；AUTH_MODE=dev 另收 header）
 │  │  ├─ google_auth.py      Google 登入的 ID token 驗證
 │  │  ├─ line_auth.py        LINE LIFF 的 ID token 驗證（LINE 的 verify API）→ line_id
@@ -195,6 +196,7 @@ HTTP 409  { "code": 50005, "message": "該時段與既有預約重疊" }
 - **時區**：`TZ=Asia/Taipei`。`deps.py` 以 `date.today()` 判斷在職，容器預設 UTC 會在每天 0–8 點差一天。
 - **HEALTHCHECK**：每 30 秒打 `/api/health`（會查一次資料庫）；有設 `ORIGIN_SECRET` 時帶同一個 header。
 - **來源檢查**（`ORIGIN_SECRET`，`main.py` 的 middleware）：有設定時，沒帶或不符 header `X-Origin-Verify` 的請求一律 403「請透過正式網址連線」，包括 `/auth/login`、`/health`。CloudFront 的 origin 設同一個自訂 header。CloudFront 的 IP 範圍所有 distribution 共用，Security Group 只限 IP 擋不住別人的 distribution。本機留白 = 不檢查。
+- **請求紀錄**（`app/request_log.py`，最外層的 middleware）：每個 `/api/*` 請求在 stdout 留一行 `ip=… method=… path=… status=… duration_ms=…`，被來源檢查擋下的 403、沒處理的例外（500）也有；不含查詢字串、header、request body。來源 IP 取 `X-Forwarded-For` 倒數第 `TRUSTED_PROXY_COUNT` 個（CloudFront → ALB 設 2），前面的內容使用者可以偽造，不採用；預設 0、header 不存在、位址數不足或不是合法 IP 時，用連線的來源 IP。uvicorn 自己的存取紀錄在 `main.py` 關掉（重複，而且會記下查詢字串裡的客戶姓名、電話）；image 的 uvicorn 加 `--no-proxy-headers`，不讓它另外依這個 header 改寫來源 IP。
 - **本機**（`docker-compose.yml`）：設定讀 `backend/.env`，再以 `backend/.env.docker` 覆蓋。容器是 Linux，不能用 Windows 驗證：SQL Server 要開混合驗證與 TCP 1433，以 `booking_app_api` 連 `host.docker.internal,1433`，所以本機就會用到正式環境的權限帳號。
 - **CloudFront → EC2 這段走 HTTP**（已知取捨）：這段經過外部網路、未加密，但大部分走 AWS 骨幹。要改成 HTTPS，EC2 上要有綁網域的憑證（Nginx 或 Caddy + Let's Encrypt，以 Cloudflare DNS 驗證），展示專題先不做。
 
@@ -380,6 +382,7 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 10 | CloudFront | `/api/*` 的 behavior | 要把 `Authorization` header 轉給後端（員工 API 本來就需要），不要快取；origin 加 `X-Origin-Verify`（= `ORIGIN_SECRET`） |
 | 11 | CloudFront（有設 CSP 時） | `connect-src` | 允許 LINE 的網域（`https://api.line.me`、`https://access.line.me` 等），否則 `liff.init` 失敗 |
 | 12 | 後端 EC2 的網路 | 對外連線 | 後端要連得到 `https://api.line.me`（驗證 ID token）；Security Group 的 outbound 預設全開，有限制時開 443 |
+| 13 | 後端環境變數（同 5） | `TRUSTED_PROXY_COUNT` | 後端前面有幾層自己的代理：CloudFront → ALB → 後端設 `2`；沒有 ALB、CloudFront 直接連後端設 `1`。沒設（0）時請求紀錄的來源 IP 是 ALB 的內部 IP；設得比實際多會取到使用者偽造的位址 |
 
 部署後確認：手機 LINE 開 `https://liff.line.me/2009314192-pYpbCwgr` → 綁定畫面 → 用真實客戶的電話與姓名綁定 → 看到預約；`GET https://<網域>/api/liff/me` 不帶 token 回 401（不是 404 = `LINE_CHANNEL_ID` 有設定）。
 
@@ -453,3 +456,4 @@ API 文件：後端啟動後開 `http://localhost:8000/docs`。
 | 2026-12-14 | 客戶 LIFF 接上 LINE 與後端（步驟 15，見 4-3、5-7）。後端：新增 `app/line_auth.py`（先不驗簽章擋掉非 LINE / 非本 channel 的 token，再以 LINE 的 verify API 驗證 ID token，`line_id` 只取 `sub`，快取到 `exp`）與 `routers/liff.py`（`GET /liff/me`、`POST /liff/bind`、`GET /liff/bookings`，不掛員工登入）；新設定 `LINE_CHANNEL_ID`（留白 = 404）、`CLIENT_DB_CONNECTION_STRING`（`booking_client_api`；留白沿用 `DB_CONNECTION_STRING`，只限本機）；`db.py` 新增 `client_run` / `client_call_procedure`（同一個 batch 設定 `SESSION_CONTEXT(N'line_id')`、結尾清除）；`errors.py` 51401 回 400；`deps._bearer_token` 改名 `bearer_token` 給 LIFF 共用。DB：新增 `vw_client_line_profile`（`/me` 用，只有姓名與所屬分院）；`setup_logins.sql` 的 `role_client` 加上它的 `SELECT`。前端：安裝 `@line/liff`，`identity.ts` 改成真的 `liff.init`（`withLoginOnExternalBrowser`）、未登入時 `liff.login()`、`getIDToken()`，SDK 動態載入、假資料模式不下載；設定集中在 `env.ts`（`VITE_LIFF_ID`、`VITE_LIFF_MOCK`），新增 `frontend/.env.example`。實測發現：Linux 容器的 unixODBC 連線池重複使用連線時不會 reset，原本規劃的 `@read_only = 1` 會讓下一個請求設定失敗（15664），改成每個 batch 開頭重新設定、結尾清成 NULL（`rls_client.sql` 註解、`db/schema.md` 一併更新）。pytest 新增 `test_liff.py` 39 個（LINE 的 verify API 以 monkeypatch 取代；共 197 個）。本機實測：以 `EXECUTE AS USER = 'client_api'` 確認新 view 的權限與 RLS（沒設定 line_id 看不到、只看得到自己、讀不到 `vw_client_details` 與 `client`）；綁定有之後預約的客戶 2 後 `/me`、`/bookings` 正確，測完把 `line_id` 改回 NULL；容器內實測連線池同一個 SPID 連續 6 次（含中途出錯）`line_id` 都正確。瀏覽器以手機尺寸測假資料模式（不載入 LIFF SDK、姓名不符 51404、電話含橫線綁定成功、我的預約）。LINE 實機登入要用 tunnel（5-7）；部署要改的地方見第 6 節「正式部署時要改的地方」 |
 | 2026-12-15 | 為部署版（`Herbage-bit/booking_CRM_system_firebase`，前端放 Firebase Hosting、API 走 Cloudflare Tunnel）能直接 `git merge` 這裡的功能：前端 `src/api/client.ts` 新增 `API_BASE_URL`（`VITE_API_BASE_URL`，留白 = 同源 `/api`，AWS 與本機不受影響），員工 API 與 LIFF（`src/liff/api.ts`）都改用它；新增 `src/env.d.ts` 列出前端的環境變數型別，`frontend/.env.example` 加上 `VITE_API_BASE_URL`。後端 `db._execute` 出錯時 `cursor.cancel()` 丟掉還沒讀的結果（部署版在 Linux 連線池上遇到的 `Connection is busy`，見 4-1） |
 | 2026-12-15 | 購買療程、退費可選時間（補登過去的紀錄）。DB：`usp_purchase_course` 新增選填 `@purchased_at`、`usp_refund` 新增選填 `@refund_at`（NULL = 現在，原本的呼叫不受影響）；不能晚於現在（50705、50806）、退費不能早於購買時間（50807）、不能補登到今天以前已結帳的日子（50706、50808，與 `usp_settle_daily` 鎖同一個 `daily_settlement` 範圍）。後端：`PurchaseCourse.purchased_at`、`Refund.refund_at`（選填，不接受帶時區）。前端：新增 `PastTimePicker`（留白 = 現在，停用未來的日期與今天之後的時間），購買對話框加「購買時間」、退費對話框加「退費時間」（`ReasonModal` 可放其他欄位；退費不能選購買日以前）。pytest 新增 `test_purchase_time.py` 6 個（共 203 個）。瀏覽器實測：未來日期停用、補登到已結帳的日子顯示 50706、退費的可選範圍從購買日到今天；成功補登在資料庫以 transaction + ROLLBACK 驗證 |
+| 2026-12-24 | 後端加入請求紀錄（見 4-5）：新增 `app/request_log.py`，每個 `/api/*` 請求在 stdout 留一行來源 IP、方法、路徑（不含查詢字串）、狀態碼、耗時；新設定 `TRUSTED_PROXY_COUNT`（預設 0，AWS 的 CloudFront → ALB 設 2），來源 IP 取 `X-Forwarded-For` 倒數第 N 個，取不到就用連線的來源 IP。關掉 uvicorn 的存取紀錄（重複，且含查詢字串）、Dockerfile 的 uvicorn 加 `--no-proxy-headers`；後端的 log 從 stderr 改寫到 stdout。pytest 新增 `test_request_log.py` 20 個（共 223 個） |

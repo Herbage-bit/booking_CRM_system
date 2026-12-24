@@ -12,7 +12,7 @@ ENV \
     # /app 屬於 root、程式以 appuser 執行，本來也寫不進去。代價只是啟動時多編譯一次，感覺不到
     PYTHONDONTWRITEBYTECODE=1 \
     # stdout 不緩衝、馬上送出：容器裡的 stdout 不是終端機，Python 會累積一大塊才送，
-    # docker logs / CloudWatch 很晚才看到，當掉時還沒送出的會遺失（uvicorn 的存取紀錄寫在 stdout）
+    # docker logs / CloudWatch 很晚才看到，當掉時還沒送出的會遺失（請求紀錄寫在 stdout，見 app/request_log.py）
     PYTHONUNBUFFERED=1 \
     # pip 不留下載快取（~/.cache/pip）：留著會被包進 image 多出幾十 MB，容器執行時也用不到；
     # 等同 pip install --no-cache-dir，寫成 ENV 之後每次 pip install 都不會漏
@@ -114,4 +114,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/health', headers={'X-Origin-Verify': os.environ.get('ORIGIN_SECRET', '')}), timeout=4)"]
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+# --no-proxy-headers：uvicorn 不自己依 X-Forwarded-For 改寫連線的來源 IP，
+# 要信任幾層代理只由 TRUSTED_PROXY_COUNT 決定（app/request_log.py）
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", "--no-proxy-headers"]
