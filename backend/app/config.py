@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -31,6 +32,10 @@ class Settings(BaseSettings):
     # 擋掉繞過 CloudFront 直接連 EC2 的請求（CloudFront 的 IP 範圍所有 distribution 共用，只限 IP 不夠）。
     # 留白 = 不檢查（本機開發）。上 AWS 放 SSM Parameter Store，與 CloudFront origin 的自訂 header 相同
     origin_secret: str = ""
+    # 後端前面有幾層自己的代理，決定請求紀錄的來源 IP 取 X-Forwarded-For 倒數第幾個（見 app/request_log.py）。
+    # AWS 是 2（CloudFront → ALB）。0 = 不信任這個 header，用連線的來源 IP（本機開發）。
+    # 不可以設得比實際層數多，否則會取到使用者自己偽造的位址
+    trusted_proxy_count: int = Field(default=0, ge=0)
     # LINE LIFF（客戶查預約）：LINE Login channel 的 channel ID，驗證客戶 LINE ID token 的 aud（見 app/line_auth.py）。
     # 留白 = 不啟用：/api/liff/* 一律回 404。channel ID 不是密碼（channel secret 才是，這裡用不到）
     line_channel_id: str = ""

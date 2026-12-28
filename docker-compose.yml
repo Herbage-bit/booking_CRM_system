@@ -57,7 +57,7 @@ services:
     # 與 HEALTHCHECK 無關：unhealthy 不會觸發重啟，只有程式結束才會
     restart: unless-stopped
 
-    # 容器的輸出（uvicorn 存取紀錄、錯誤）由 json-file 寫成主機上的檔案，docker compose logs 讀的就是它。
+    # 容器的輸出（請求紀錄、錯誤）由 json-file 寫成主機上的檔案，docker compose logs 讀的就是它。
     # 預設沒有大小上限，會一直長到塞滿硬碟（EC2 的 EBS）；這裡每個檔案滿 10 MB 換新檔、最多留 3 個，一個容器最多 30 MB。
     # 之後要送到 CloudWatch 可把 driver 改成 awslogs（log 就不在本機）
     logging:

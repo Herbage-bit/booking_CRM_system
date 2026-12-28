@@ -1,5 +1,6 @@
 import hmac
 import logging
+import sys
 from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -12,10 +13,15 @@ from . import auth, db
 from .config import settings
 from .deps import get_operator
 from .errors import BusinessError, business_error_handler
+from .request_log import log_request
 from .routers import auth as auth_router
 from .routers import bookings, clients, employees, liff, masters, purchases, reports, settlements
 
-logging.basicConfig(level=logging.INFO)
+# 寫到 stdout（basicConfig 預設是 stderr）
+logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+# 關掉 uvicorn 自己的存取紀錄：與 request_log 重複，而且會記下查詢字串（客戶姓名、電話），來源 IP 也只是 ALB 的。
+# 寫在程式裡而不是用 --no-access-log，不論怎麼啟動都不會漏
+logging.getLogger("uvicorn.access").disabled = True
 
 app = FastAPI(title="自費物理治療預約與客戶管理系統 API")
 
@@ -35,7 +41,7 @@ if settings.cors_origin_list:
 ORIGIN_HEADER = "X-Origin-Verify"
 
 
-# 只接受經過 CloudFront 的請求（settings.origin_secret 的說明）。最後加的 middleware 在最外層，
+# 只接受經過 CloudFront 的請求（settings.origin_secret 的說明）。後加的 middleware 在外層，
 # 所以這個檢查比 CORS 先執行。每次請求才讀設定，pytest 可以在執行中切換
 @app.middleware("http")
 async def require_origin_secret(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -43,6 +49,10 @@ async def require_origin_secret(request: Request, call_next: Callable[[Request],
     if secret and not hmac.compare_digest(request.headers.get(ORIGIN_HEADER, "").encode(), secret.encode()):
         return JSONResponse(status_code=403, content={"code": 403, "message": "請透過正式網址連線"})
     return await call_next(request)
+
+
+# 請求紀錄要最後加（最外層），被上面的來源檢查擋下的 403 才記得到
+app.middleware("http")(log_request)
 
 
 # 錯誤回應一律是 {"code": ..., "message": ...}，前端直接顯示 message
